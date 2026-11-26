@@ -1470,15 +1470,32 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                       <td style={{ padding: '0.5rem 0.9rem', textAlign: 'right', fontWeight: '700', color: 'var(--text-primary)', whiteSpace: 'nowrap' }}>
                         ₹{inv.grandTotal.toFixed(2)}
                       </td>
-                      <td style={{
-                        padding: '0.5rem 0.9rem',
-                        textAlign: 'right',
-                        fontWeight: '600',
-                        color: inv.balanceAmount > 0 ? 'var(--accent-red)' : 'var(--text-secondary)',
-                        whiteSpace: 'nowrap'
-                      }}>
-                        {inv.balanceAmount > 0 ? `₹${inv.balanceAmount.toFixed(2)}` : '₹0.00'}
-                      </td>
+                      {(() => {
+                        const extraPaid = Math.round((inv.paidAmount - inv.grandTotal) * 100) / 100;
+                        const isExtra = extraPaid > 0;
+                        return (
+                          <td
+                            title={isExtra ? `Extra ₹${extraPaid.toFixed(2)} collected above bill total` : undefined}
+                            style={{
+                              padding: '0.5rem 0.9rem',
+                              textAlign: 'right',
+                              fontWeight: isExtra || inv.balanceAmount > 0 ? '700' : '600',
+                              color: inv.balanceAmount > 0
+                                ? 'var(--accent-red)'
+                                : isExtra
+                                ? 'var(--accent-green)'
+                                : 'var(--text-secondary)',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {inv.balanceAmount > 0
+                              ? `₹${inv.balanceAmount.toFixed(2)}`
+                              : isExtra
+                              ? `+₹${extraPaid.toFixed(2)}`
+                              : '₹0.00'}
+                          </td>
+                        );
+                      })()}
                       <td style={{ padding: '0.5rem 0.9rem', textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <span style={{
                           padding: '0.2rem 0.55rem',
