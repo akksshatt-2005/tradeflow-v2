@@ -608,6 +608,8 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
     ? (paymentMode === 'CREDIT' ? 0 : grandTotal)
     : Math.max(0, parseFloat(paidAmount) || 0);
 
+  // Change = how much cash to return to patient (when they overpay)
+  const changeToReturn = Math.max(0, numericPaid - grandTotal);
   const balanceDue = Math.max(0, grandTotal - numericPaid);
 
   // Keyboard Navigation: F1 (Doctor), F2 (Patient/Complete), F3 (Search), Alt+S (Sales)
@@ -1978,13 +1980,13 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             </div>
           </div>
 
-          {/* Paid Amount & Balance */}
+          {/* Paid Amount & Balance / Change */}
           <div style={{ marginTop: '0.8rem', paddingTop: '0.8rem', borderTop: '1px dashed var(--border-color)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>PAID (₹)</label>
               <input
                 type="number"
-                step="0.01"
+                step="1"
                 min="0"
                 placeholder={paymentMode === 'CREDIT' ? '0' : String(grandTotal.toFixed(0))}
                 value={paidAmount}
@@ -1994,10 +1996,21 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>BALANCE DUE (₹)</label>
-              <div style={{ padding: '0.45rem', background: balanceDue > 0 ? '#fee2e2' : '#dcfce7', border: '1px solid ' + (balanceDue > 0 ? '#fca5a5' : '#86efac'), borderRadius: '6px', fontWeight: '800', fontSize: '0.9rem', textAlign: 'right', color: balanceDue > 0 ? '#dc2626' : '#16a34a' }}>
-                ₹{balanceDue.toFixed(2)}
-              </div>
+              {changeToReturn > 0 ? (
+                <>
+                  <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: '700', color: '#0369a1', marginBottom: '0.2rem' }}>CHANGE TO RETURN (₹)</label>
+                  <div style={{ padding: '0.45rem', background: '#e0f2fe', border: '1.5px solid #38bdf8', borderRadius: '6px', fontWeight: '900', fontSize: '1rem', textAlign: 'right', color: '#0369a1' }}>
+                    ₹{changeToReturn.toFixed(2)}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>BALANCE DUE (₹)</label>
+                  <div style={{ padding: '0.45rem', background: balanceDue > 0 ? '#fee2e2' : '#dcfce7', border: '1px solid ' + (balanceDue > 0 ? '#fca5a5' : '#86efac'), borderRadius: '6px', fontWeight: '800', fontSize: '0.9rem', textAlign: 'right', color: balanceDue > 0 ? '#dc2626' : '#16a34a' }}>
+                    ₹{balanceDue.toFixed(2)}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
