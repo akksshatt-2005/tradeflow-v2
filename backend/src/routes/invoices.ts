@@ -678,7 +678,9 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
     } else {
       numPaid = paymentMode === 'CREDIT' ? 0 : computedGrandTotal;
     }
-    const finalPaid = Math.min(numPaid, computedGrandTotal);
+    // Allow paidAmount > grandTotal: pharmacist may collect extra cash for off-system items
+    // balanceAmount is clamped to 0 when overpaid (no negative balance)
+    const finalPaid = numPaid; // no upper cap – save exactly what was collected
     const balanceAmount = Math.max(0, computedGrandTotal - finalPaid);
 
     let status = 'PAID';
@@ -1073,7 +1075,8 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
     } else {
       numPaid = paymentMode === 'CREDIT' ? 0 : computedGrandTotal;
     }
-    const finalPaid = Math.min(numPaid, computedGrandTotal);
+    // Allow paidAmount > grandTotal: pharmacist may collect extra cash for off-system items
+    const finalPaid = numPaid; // no upper cap – save exactly what was collected
     const balanceAmount = Math.max(0, computedGrandTotal - finalPaid);
 
     let status = 'PAID';
