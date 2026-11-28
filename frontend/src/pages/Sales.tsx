@@ -6,7 +6,10 @@ import * as XLSX from 'xlsx';
 
 import POSBilling from './POSBilling';
 import ErrorBoundary from '../components/ErrorBoundary';
-import MultiPatientReturnModal, { MultiItemReturnSlip } from '../components/MultiPatientReturnModal';
+import MultiPatientReturnModal, {
+  MultiItemReturnSlip,
+  EditingPatientReturn
+} from '../components/MultiPatientReturnModal';
 import MultiItemReturnSlipModal from '../components/MultiItemReturnSlipModal';
 import { TaxInvoiceModal } from '../components/TaxInvoiceModal';
 import {
@@ -88,6 +91,8 @@ export interface PatientReturnItem {
   expiryDate?: string | null;
   mrp: number;
   discountPercent?: number;
+  totalDiscountPercent?: number;
+  preDiscountRefund?: number;
   ptr?: number;
   pts: number;
   currentStock: number;
@@ -147,6 +152,7 @@ export interface GroupedPatientReturn {
   patientName: string;
   reason: string;
   createdByUser: string;
+  totalDiscountPercent?: number;
   totalRefundAmount: number;
   totalUnitsReturned: number;
   items: PatientReturnItem[];
@@ -210,6 +216,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
 
   // Multi-Item Patient Return State
   const [showReturnModal, setShowReturnModal] = useState(false);
+  const [editingReturnVoucher, setEditingReturnVoucher] = useState<EditingPatientReturn | null>(null);
   const [viewingMultiReturnSlip, setViewingMultiReturnSlip] = useState<MultiItemReturnSlip | null>(null);
   const [expandedVouchers, setExpandedVouchers] = useState<Record<string, boolean>>({});
 
@@ -240,6 +247,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
           setViewingMultiReturnSlip(null);
         } else if (showReturnModal) {
           setShowReturnModal(false);
+          setEditingReturnVoucher(null);
         }
       }
     };
@@ -624,6 +632,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
           patientName: ret.patientName || 'Cash Customer',
           reason: ret.reason || 'Patient Return',
           createdByUser: ret.createdByUser || 'Staff',
+          totalDiscountPercent: ret.totalDiscountPercent ?? 0,
           totalRefundAmount: 0,
           totalUnitsReturned: 0,
           items: []
@@ -761,7 +770,10 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
 
           {/* Multi-Item Patient Return Action Button */}
           <button
-            onClick={() => setShowReturnModal(true)}
+            onClick={() => {
+              setEditingReturnVoucher(null);
+              setShowReturnModal(true);
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1629,7 +1641,10 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
               </div>
             </div>
             <button
-              onClick={() => setShowReturnModal(true)}
+              onClick={() => {
+              setEditingReturnVoucher(null);
+              setShowReturnModal(true);
+            }}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -1779,6 +1794,50 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                                 <Printer size={13} /> Slip
                               </button>
                               <button
+                                onClick={() => {
+                                  setEditingReturnVoucher({
+                                    voucherNumber: grp.voucherNumber,
+                                    patientName: grp.patientName,
+                                    reason: grp.reason,
+                                    totalDiscountPercent: grp.totalDiscountPercent ?? 0,
+                                    items: grp.items.map(r => ({
+                                      batchId: r.batchId,
+                                      itemId: r.itemId,
+                                      medicineName: r.medicineName,
+                                      sku: r.sku,
+                                      batchNumber: r.batchNumber,
+                                      expiryDate: r.expiryDate || null,
+                                      unit: r.unit,
+                                      conversionFactor: r.conversionFactor,
+                                      strips: r.strips,
+                                      looseQty: r.looseQty,
+                                      unitsReturned: r.unitsReturned,
+                                      mrp: r.mrp,
+                                      discountPercent: r.discountPercent || 0,
+                                      preDiscountRefund: r.preDiscountRefund ?? r.refundAmount,
+                                      refundAmount: r.refundAmount
+                                    }))
+                                  });
+                                  setShowReturnModal(true);
+                                }}
+                                style={{
+                                  padding: '0.28rem 0.55rem',
+                                  background: 'rgba(59, 130, 246, 0.1)',
+                                  border: '1px solid rgba(59, 130, 246, 0.3)',
+                                  borderRadius: '5px',
+                                  color: '#3b82f6',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.25rem',
+                                  fontSize: '0.75rem',
+                                  fontWeight: '600'
+                                }}
+                                title="Edit this return voucher"
+                              >
+                                <Edit2 size={13} /> Edit
+                              </button>
+                              <button
                                 onClick={() => handleDeleteReturnVoucher(grp.voucherNumber, grp.totalRefundAmount)}
                                 style={{
                                   padding: '0.28rem 0.55rem',
@@ -1910,8 +1969,13 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
       {/* MULTI-ITEM PATIENT RETURN TERMINAL MODAL */}
       <MultiPatientReturnModal
         isOpen={showReturnModal}
-        onClose={() => setShowReturnModal(false)}
+        editingReturn={editingReturnVoucher}
+        onClose={() => {
+          setShowReturnModal(false);
+          setEditingReturnVoucher(null);
+        }}
         onSuccess={() => {
+          setEditingReturnVoucher(null);
           fetchSalesData();
         }}
       />

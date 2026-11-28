@@ -309,7 +309,9 @@ router.get('/patient-returns', async (req: CompanyScopedRequest, res: Response) 
         let patientName = 'Cash Customer';
         let reason = 'Patient Return / Refund';
         let refundAmount = 0;
+        let preDiscountRefund: number | undefined = undefined;
         let discountPercent = 0;
+        let totalDiscountPercent = 0;
         let strips = Math.floor(units / factor);
         let looseQty = units % factor;
 
@@ -321,7 +323,9 @@ router.get('/patient-returns', async (req: CompanyScopedRequest, res: Response) 
               if (parsed.patientName) patientName = parsed.patientName;
               if (parsed.reason) reason = parsed.reason;
               if (parsed.refundAmount !== undefined) refundAmount = Number(parsed.refundAmount);
+              if (parsed.preDiscountRefund !== undefined) preDiscountRefund = Number(parsed.preDiscountRefund);
               if (parsed.discountPercent !== undefined) discountPercent = Number(parsed.discountPercent);
+              if (parsed.totalDiscountPercent !== undefined) totalDiscountPercent = Number(parsed.totalDiscountPercent);
               if (parsed.strips !== undefined) strips = Number(parsed.strips);
               if (parsed.looseQty !== undefined) looseQty = Number(parsed.looseQty);
             } else {
@@ -377,6 +381,8 @@ router.get('/patient-returns', async (req: CompanyScopedRequest, res: Response) 
         strips,
         looseQty,
         discountPercent,
+        totalDiscountPercent,
+        preDiscountRefund: preDiscountRefund !== undefined ? preDiscountRefund : refundAmount,
         refundAmount,
         patientName,
         reason,
@@ -493,6 +499,278 @@ router.delete('/patient-returns/:voucherNumber', async (req: CompanyScopedReques
   }
 });
 
+interface PreparedReturnItem {
+  batchId: string;
+  itemId: string;
+  medicineName: string;
+  sku: string;
+  batchNumber: string;
+  expiryDate: string | null;
+  unit: string;
+  conversionFactor: number;
+  strips: number;
+  looseQty: number;
+  unitsToAdd: number;
+  unitRetailPrice: number;
+  discountPercent: number;
+  preDiscountRefund: number;
+  calculatedRefund: number;
+}
+
+/**
+ * Validates return items, computes per-item and total-level discounted refunds,
+ * and distributes any total-level discount proportionally so ledger sums match grand total.
+ */
+async function preparePatientReturnItems(
+  companyId: string,
+  rawItemsList: Array<{
+    batchId: string;
+    strips?: number;
+    looseQty?: number;
+    quantity?: number;
+    discountPercent?: number;
+    refundAmount?: number;
+  }>,
+  totalDiscountPercentInput?: number,
+  customTotalRefund?: number
+): Promise<{
+  processedItems: PreparedReturnItem[];
+  totalDiscountPercent: number;
+  finalGrandTotalRefund: number;
+}> {
+  const processedItems: PreparedReturnItem[] = [];
+
+  for (const raw of rawItemsList) {
+    if (!raw.batchId) {
+      throw Object.assign(new Error('All returned items must specify a valid batch ID'), { statusCode: 400 });
+    }
+
+    const batch = await prisma.batch.findFirst({
+      where: { id: raw.batchId, companyId },
+      include: { item: true }
+    });
+
+    if (!batch) {
+      throw Object.assign(new Error(`Batch ID "${raw.batchId}" not found in company`), { statusCode: 404 });
+    }
+
+    const factor = batch.item.conversionFactor || 1;
+    const numStrips = Math.max(0, parseInt(String(raw.strips || 0)) || 0);
+    const numLoose = Math.max(0, parseInt(String(raw.looseQty || 0)) || 0);
+    const directQty = Math.max(0, parseInt(String(raw.quantity || 0)) || 0);
+    const discountPercent = Math.max(0, Math.min(100, parseFloat(String(raw.discountPercent || 0)) || 0));
+
+    const totalUnitsToAdd = (numStrips > 0 || numLoose > 0)
+      ? (numStrips * factor) + numLoose
+      : directQty;
+
+    if (totalUnitsToAdd <= 0) {
+      throw Object.assign(new Error(`Return quantity for "${batch.item.name}" must be greater than 0`), { statusCode: 400 });
+    }
+
+    const unitRetailPrice = Number(batch.mrp) > 0 ? Number(batch.mrp) : Number(batch.pts || 0);
+    const grossPrice = (numStrips * unitRetailPrice) + (numLoose * (unitRetailPrice / factor));
+    const defaultCalculatedRefund = Math.round((grossPrice - (grossPrice * (discountPercent / 100))) * 100) / 100;
+    const preDiscountRefund = (raw.refundAmount !== undefined && raw.refundAmount !== null && Number(raw.refundAmount) >= 0 && String(raw.refundAmount).trim() !== '')
+      ? Math.round(Number(raw.refundAmount) * 100) / 100
+      : defaultCalculatedRefund;
+
+    processedItems.push({
+      batchId: batch.id,
+      itemId: batch.itemId,
+      medicineName: batch.item.name,
+      sku: batch.item.sku,
+      batchNumber: batch.batchNumber,
+      expiryDate: batch.expiryDate ? batch.expiryDate.toISOString().split('T')[0] : null,
+      unit: batch.item.unit,
+      conversionFactor: factor,
+      strips: numStrips,
+      looseQty: numLoose,
+      unitsToAdd: totalUnitsToAdd,
+      unitRetailPrice,
+      discountPercent,
+      preDiscountRefund,
+      calculatedRefund: preDiscountRefund
+    });
+  }
+
+  const totalDiscountPercent = Math.max(0, Math.min(100, parseFloat(String(totalDiscountPercentInput ?? 0)) || 0));
+  const preDiscountSum = Math.round(processedItems.reduce((sum, itm) => sum + itm.preDiscountRefund, 0) * 100) / 100;
+  const discountedTotal = Math.round((preDiscountSum - (preDiscountSum * (totalDiscountPercent / 100))) * 100) / 100;
+
+  const finalGrandTotalRefund = (customTotalRefund !== undefined && customTotalRefund !== null && String(customTotalRefund).trim() !== '' && Number(customTotalRefund) >= 0)
+    ? Math.round(Number(customTotalRefund) * 100) / 100
+    : discountedTotal;
+
+  // Distribute finalGrandTotalRefund proportionally across items so ledger sums match grand total
+  if (preDiscountSum > 0 && Math.abs(finalGrandTotalRefund - preDiscountSum) > 0.001) {
+    let allocated = 0;
+    for (let i = 0; i < processedItems.length; i++) {
+      if (i === processedItems.length - 1) {
+        processedItems[i].calculatedRefund = Math.max(0, Math.round((finalGrandTotalRefund - allocated) * 100) / 100);
+      } else {
+        const share = Math.round(((processedItems[i].preDiscountRefund / preDiscountSum) * finalGrandTotalRefund) * 100) / 100;
+        processedItems[i].calculatedRefund = share;
+        allocated = Math.round((allocated + share) * 100) / 100;
+      }
+    }
+  }
+
+  return { processedItems, totalDiscountPercent, finalGrandTotalRefund };
+}
+
+/**
+ * PUT /inventory/patient-returns/:voucherNumber
+ * Atomically edits an existing patient return voucher: reverses old stock & ledger entries,
+ * then inwards the updated medicines and writes updated ledger entries with the same voucherNumber & date.
+ */
+router.put('/patient-returns/:voucherNumber', async (req: CompanyScopedRequest, res: Response) => {
+  const companyId = req.company!.id;
+  const userId = req.user!.userId;
+  const { voucherNumber } = req.params;
+  const {
+    items,
+    patientName,
+    reason,
+    totalDiscountPercent: totalDiscountInput,
+    totalRefundAmount: customTotalRefund
+  } = req.body;
+
+  if (!voucherNumber) {
+    res.status(400).json({ error: 'Return voucher number is required' });
+    return;
+  }
+
+  if (!Array.isArray(items) || items.length === 0) {
+    res.status(400).json({ error: 'At least one medicine item is required for patient return' });
+    return;
+  }
+
+  try {
+    const existingLedgers = await prisma.stockLedger.findMany({
+      where: {
+        companyId,
+        entryType: 'SALE_RETURN',
+        OR: [
+          { referenceId: voucherNumber },
+          { id: voucherNumber }
+        ]
+      },
+      orderBy: { createdAt: 'asc' }
+    });
+
+    if (existingLedgers.length === 0) {
+      res.status(404).json({ error: `Patient return voucher "${voucherNumber}" not found` });
+      return;
+    }
+
+    const canonicalVoucherNo = existingLedgers[0].referenceId || voucherNumber;
+    const originalCreatedAt = existingLedgers[0].createdAt;
+    const finalPatientName = patientName?.trim() || 'Cash Customer';
+    const finalReason = reason?.trim() || 'Patient Medicine Return';
+
+    const { processedItems, totalDiscountPercent, finalGrandTotalRefund } = await preparePatientReturnItems(
+      companyId,
+      items,
+      totalDiscountInput,
+      customTotalRefund
+    );
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL app.allow_ledger_cleanup = 'on';");
+
+      // 1. Reverse old stock inward
+      for (const oldEntry of existingLedgers) {
+        if (oldEntry.batchId && oldEntry.quantity > 0) {
+          await tx.batch.update({
+            where: { id: oldEntry.batchId },
+            data: { currentStock: { decrement: oldEntry.quantity } }
+          });
+        }
+      }
+
+      // 2. Delete old ledger entries
+      await tx.stockLedger.deleteMany({
+        where: { id: { in: existingLedgers.map(l => l.id) } }
+      });
+
+      // 3. Inward updated stock and create updated ledger entries
+      for (let i = 0; i < processedItems.length; i++) {
+        const item = processedItems[i];
+        await tx.batch.update({
+          where: { id: item.batchId },
+          data: { currentStock: { increment: item.unitsToAdd } }
+        });
+
+        const structuredPayload = {
+          voucherNo: canonicalVoucherNo,
+          patientName: finalPatientName,
+          reason: finalReason,
+          medicineName: item.medicineName,
+          sku: item.sku,
+          batchNumber: item.batchNumber,
+          strips: item.strips,
+          looseQty: item.looseQty,
+          units: item.unitsToAdd,
+          discountPercent: item.discountPercent,
+          totalDiscountPercent,
+          preDiscountRefund: item.preDiscountRefund,
+          refundAmount: item.calculatedRefund,
+          itemIndex: i + 1,
+          totalItemsInReturn: processedItems.length
+        };
+
+        await tx.stockLedger.create({
+          data: {
+            companyId,
+            itemId: item.itemId,
+            batchId: item.batchId,
+            entryType: 'SALE_RETURN',
+            quantity: item.unitsToAdd,
+            unitPrice: item.unitRetailPrice,
+            referenceId: canonicalVoucherNo,
+            notes: JSON.stringify(structuredPayload),
+            createdBy: userId,
+            createdAt: originalCreatedAt
+          }
+        });
+      }
+    });
+
+    const totalUnitsRestored = processedItems.reduce((sum, itm) => sum + itm.unitsToAdd, 0);
+
+    res.status(200).json({
+      success: true,
+      message: `Successfully updated return voucher ${canonicalVoucherNo}`,
+      voucherNumber: canonicalVoucherNo,
+      createdAt: originalCreatedAt.toISOString(),
+      patientName: finalPatientName,
+      reason: finalReason,
+      totalDiscountPercent,
+      totalItemsCount: processedItems.length,
+      totalUnitsAdded: totalUnitsRestored,
+      totalRefundAmount: finalGrandTotalRefund,
+      items: processedItems.map(p => ({
+        medicineName: p.medicineName,
+        sku: p.sku,
+        batchNumber: p.batchNumber,
+        expiryDate: p.expiryDate,
+        unit: p.unit,
+        conversionFactor: p.conversionFactor,
+        strips: p.strips,
+        looseQty: p.looseQty,
+        unitsAdded: p.unitsToAdd,
+        mrp: p.unitRetailPrice,
+        discountPercent: p.discountPercent,
+        refundAmount: p.calculatedRefund
+      }))
+    });
+  } catch (error: any) {
+    console.error(`Error updating patient return voucher ${voucherNumber}:`, error);
+    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to update patient return voucher' });
+  }
+});
+
 /**
  * POST /inventory/quick-return
  * Multi-Item / 1-Click Patient Medicine Return & Stock Inward with audit logging
@@ -509,6 +787,7 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
     refundAmount,
     patientName,
     reason,
+    totalDiscountPercent: totalDiscountInput,
     totalRefundAmount: customTotalRefund
   } = req.body;
 
@@ -534,103 +813,25 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
     const finalPatientName = patientName?.trim() || 'Cash Customer';
     const finalReason = reason?.trim() || 'Patient Medicine Return';
 
-    const processedItems: Array<{
-      batchId: string;
-      itemId: string;
-      medicineName: string;
-      sku: string;
-      batchNumber: string;
-      expiryDate: string | null;
-      unit: string;
-      conversionFactor: number;
-      strips: number;
-      looseQty: number;
-      unitsToAdd: number;
-      unitRetailPrice: number;
-      discountPercent: number;
-      calculatedRefund: number;
-    }> = [];
-
-    // Pre-validate all batches
-    for (const raw of rawItemsList) {
-      if (!raw.batchId) {
-        res.status(400).json({ error: 'All returned items must specify a valid batch ID' });
-        return;
-      }
-
-      const batch = await prisma.batch.findFirst({
-        where: { id: raw.batchId, companyId },
-        include: { item: true }
-      });
-
-      if (!batch) {
-        res.status(404).json({ error: `Batch ID "${raw.batchId}" not found in company` });
-        return;
-      }
-
-      const factor = batch.item.conversionFactor || 1;
-      const numStrips = Math.max(0, parseInt(String(raw.strips || 0)) || 0);
-      const numLoose = Math.max(0, parseInt(String(raw.looseQty || 0)) || 0);
-      const directQty = Math.max(0, parseInt(String(raw.quantity || 0)) || 0);
-      const discountPercent = Math.max(0, Math.min(100, parseFloat(String(raw.discountPercent || 0)) || 0));
-
-      const totalUnitsToAdd = (numStrips > 0 || numLoose > 0)
-        ? (numStrips * factor) + numLoose
-        : directQty;
-
-      if (totalUnitsToAdd <= 0) {
-        res.status(400).json({ error: `Return quantity for "${batch.item.name}" must be greater than 0` });
-        return;
-      }
-
-      const unitRetailPrice = Number(batch.mrp) > 0 ? Number(batch.mrp) : Number(batch.pts || 0);
-      const grossPrice = (numStrips * unitRetailPrice) + (numLoose * (unitRetailPrice / factor));
-      const defaultCalculatedRefund = Math.round((grossPrice - (grossPrice * (discountPercent / 100))) * 100) / 100;
-      const itemRefund = (raw.refundAmount !== undefined && raw.refundAmount !== null && Number(raw.refundAmount) >= 0 && String(raw.refundAmount).trim() !== '')
-        ? Number(raw.refundAmount)
-        : defaultCalculatedRefund;
-
-      processedItems.push({
-        batchId: batch.id,
-        itemId: batch.itemId,
-        medicineName: batch.item.name,
-        sku: batch.item.sku,
-        batchNumber: batch.batchNumber,
-        expiryDate: batch.expiryDate ? batch.expiryDate.toISOString().split('T')[0] : null,
-        unit: batch.item.unit,
-        conversionFactor: factor,
-        strips: numStrips,
-        looseQty: numLoose,
-        unitsToAdd: totalUnitsToAdd,
-        unitRetailPrice,
-        discountPercent,
-        calculatedRefund: itemRefund
-      });
-    }
-
-    let calculatedGrandTotalRefund = processedItems.reduce((sum, itm) => sum + itm.calculatedRefund, 0);
-    calculatedGrandTotalRefund = Math.round(calculatedGrandTotalRefund * 100) / 100;
-
-    const finalGrandTotalRefund = (customTotalRefund !== undefined && customTotalRefund !== null && Number(customTotalRefund) >= 0)
-      ? Number(customTotalRefund)
-      : calculatedGrandTotalRefund;
+    const { processedItems, totalDiscountPercent, finalGrandTotalRefund } = await preparePatientReturnItems(
+      companyId,
+      rawItemsList,
+      totalDiscountInput,
+      customTotalRefund
+    );
 
     // Execute atomic transaction for all returned items
-    const txResults = await prisma.$transaction(async (tx) => {
-      const updatedBatches = [];
-      const ledgerEntries = [];
-
+    await prisma.$transaction(async (tx) => {
       for (let i = 0; i < processedItems.length; i++) {
         const item = processedItems[i];
 
         // 1. Increment batch stock
-        const updatedBatch = await tx.batch.update({
+        await tx.batch.update({
           where: { id: item.batchId },
           data: {
             currentStock: { increment: item.unitsToAdd }
           }
         });
-        updatedBatches.push(updatedBatch);
 
         // 2. Log immutable stock ledger audit entry
         const structuredPayload = {
@@ -644,12 +845,14 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
           looseQty: item.looseQty,
           units: item.unitsToAdd,
           discountPercent: item.discountPercent,
+          totalDiscountPercent,
+          preDiscountRefund: item.preDiscountRefund,
           refundAmount: item.calculatedRefund,
           itemIndex: i + 1,
           totalItemsInReturn: processedItems.length
         };
 
-        const ledgerEntry = await tx.stockLedger.create({
+        await tx.stockLedger.create({
           data: {
             companyId,
             itemId: item.itemId,
@@ -662,10 +865,7 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
             createdBy: userId
           }
         });
-        ledgerEntries.push(ledgerEntry);
       }
-
-      return { updatedBatches, ledgerEntries };
     });
 
     const totalUnitsRestored = processedItems.reduce((sum, itm) => sum + itm.unitsToAdd, 0);
@@ -676,6 +876,7 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
       voucherNumber: returnVoucherNo,
       patientName: finalPatientName,
       reason: finalReason,
+      totalDiscountPercent,
       totalItemsCount: processedItems.length,
       totalUnitsAdded: totalUnitsRestored,
       totalRefundAmount: finalGrandTotalRefund,
@@ -696,7 +897,7 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
     });
   } catch (error: any) {
     console.error('Multi-item medicine return error:', error);
-    res.status(500).json({ error: error.message || 'Failed to process patient medicine return' });
+    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to process patient medicine return' });
   }
 });
 

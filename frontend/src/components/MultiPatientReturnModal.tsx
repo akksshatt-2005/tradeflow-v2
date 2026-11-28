@@ -57,22 +57,49 @@ export interface MultiItemReturnSlip {
   }>;
 }
 
+export interface EditingPatientReturn {
+  voucherNumber: string;
+  patientName: string;
+  reason: string;
+  totalDiscountPercent?: number;
+  items: Array<{
+    batchId: string;
+    itemId: string;
+    medicineName: string;
+    sku: string;
+    batchNumber: string;
+    expiryDate?: string | null;
+    unit: string;
+    conversionFactor: number;
+    strips: number;
+    looseQty: number;
+    unitsReturned: number;
+    mrp: number;
+    discountPercent?: number;
+    preDiscountRefund?: number;
+    refundAmount: number;
+  }>;
+}
+
 interface MultiPatientReturnModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: (slip: MultiItemReturnSlip) => void;
+  editingReturn?: EditingPatientReturn | null;
 }
 
 export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = ({
   isOpen,
   onClose,
-  onSuccess
+  onSuccess,
+  editingReturn = null
 }) => {
   const { activeCompany } = useAuth();
 
   const [returnCart, setReturnCart] = useState<ReturnCartItem[]>([]);
   const [returnPatientName, setReturnPatientName] = useState<string>('');
   const [returnReason, setReturnReason] = useState<string>('Doctor changed medicine / prescription');
+  const [totalDiscountPercent, setTotalDiscountPercent] = useState<string>('10');
   const [customGrandTotalRefund, setCustomGrandTotalRefund] = useState<string>('');
   const [isProcessingReturn, setIsProcessingReturn] = useState(false);
   const [returnError, setReturnError] = useState<string | null>(null);
@@ -134,22 +161,56 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
     return () => clearTimeout(timer);
   }, [returnSearchQuery, isOpen, activeCompany?.id]);
 
-  // Reset modal state when opening
+  // Reset or populate modal state when opening
   useEffect(() => {
     if (isOpen) {
-      setReturnCart([]);
       setSelectedReturnItem(null);
       setSelectedReturnBatch(null);
       setReturnSearchQuery('');
       setReturnStrips('1');
       setReturnLoose('0');
-      setReturnPatientName('');
+      setReturnDiscount('0');
+      setCurrentItemRefund('');
       setCustomGrandTotalRefund('');
-      setReturnReason('Doctor changed medicine / prescription');
       setReturnError(null);
       setViewingSlip(null);
+
+      if (editingReturn) {
+        setReturnPatientName(editingReturn.patientName || '');
+        setReturnReason(editingReturn.reason || 'Doctor changed medicine / prescription');
+        setTotalDiscountPercent(
+          editingReturn.totalDiscountPercent !== undefined
+            ? String(editingReturn.totalDiscountPercent)
+            : '0'
+        );
+        setReturnCart(
+          editingReturn.items.map((itm, idx) => ({
+            id: `edit-${idx}-${Date.now()}`,
+            batchId: itm.batchId,
+            itemId: itm.itemId,
+            medicineName: itm.medicineName,
+            sku: itm.sku || '',
+            batchNumber: itm.batchNumber,
+            expiryDate: itm.expiryDate,
+            unit: itm.unit || 'TAB',
+            conversionFactor: itm.conversionFactor || 1,
+            strips: itm.strips || 0,
+            looseQty: itm.looseQty || 0,
+            unitsToAdd: itm.unitsReturned,
+            unitRetailPrice: itm.mrp || 0,
+            discountPercent: itm.discountPercent || 0,
+            itemRefund:
+              itm.preDiscountRefund !== undefined ? itm.preDiscountRefund : itm.refundAmount
+          }))
+        );
+      } else {
+        setReturnCart([]);
+        setReturnPatientName('');
+        setReturnReason('Doctor changed medicine / prescription');
+        setTotalDiscountPercent('10');
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, editingReturn]);
 
   const handleSelectReturnItem = async (initialMed: any) => {
     let item = initialMed;
@@ -265,17 +326,32 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
     setReturnCart(prev => prev.filter(i => i.id !== id));
   };
 
-  // Grand Total of Return Cart
+  // Grand Total of Return Cart with Total-Level Auto Discount (default 10%)
   const sumOfCartRefunds = React.useMemo(() => {
     return Math.round(returnCart.reduce((sum, itm) => sum + itm.itemRefund, 0) * 100) / 100;
   }, [returnCart]);
 
+  const numericTotalDiscountPct = Math.max(0, Math.min(100, parseFloat(totalDiscountPercent) || 0));
+
+  const totalDiscountAmount = React.useMemo(() => {
+    return Math.round((sumOfCartRefunds * (numericTotalDiscountPct / 100)) * 100) / 100;
+  }, [sumOfCartRefunds, numericTotalDiscountPct]);
+
+  const discountedCartTotal = React.useMemo(() => {
+    return Math.round((sumOfCartRefunds - totalDiscountAmount) * 100) / 100;
+  }, [sumOfCartRefunds, totalDiscountAmount]);
+
   const effectiveGrandTotalRefund =
     customGrandTotalRefund.trim() !== ''
       ? Math.max(0, parseFloat(customGrandTotalRefund) || 0)
-      : sumOfCartRefunds;
+      : discountedCartTotal;
 
-  // Submit Multi-Item Patient Return
+  // Preview total for submit button when user picked an item but hasn't clicked "+ Add to List"
+  const previewSingleItemRefund = Math.round(
+    (effectiveCurrentItemRefund * (1 - numericTotalDiscountPct / 100)) * 100
+  ) / 100;
+
+  // Submit Multi-Item Patient Return (Create or Edit)
   const handleProcessPatientReturn = async () => {
     if (!activeCompany) return;
 
@@ -323,57 +399,72 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
       setIsProcessingReturn(true);
       setReturnError(null);
 
-      const res = await api.post<any>(
-        '/api/inventory/quick-return',
-        {
-          patientName: returnPatientName.trim() || 'Cash Customer',
-          reason: returnReason.trim() || 'Patient Return',
-          totalRefundAmount:
-            effectiveGrandTotalRefund > 0
-              ? effectiveGrandTotalRefund
-              : itemsToSubmit.reduce((s, i) => s + i.itemRefund, 0),
-          items: itemsToSubmit.map(i => ({
-            batchId: i.batchId,
-            strips: i.strips,
-            looseQty: i.looseQty,
-            quantity: i.unitsToAdd,
-            discountPercent: i.discountPercent || 0,
-            refundAmount: i.itemRefund
-          }))
-        },
-        {
-          companyId: activeCompany.id,
-          idempotencyKey: `multi-ret-${Date.now()}`
-        }
-      );
+      const preDiscountSum = Math.round(
+        itemsToSubmit.reduce((s, i) => s + i.itemRefund, 0) * 100
+      ) / 100;
+      const computedGrandTotal =
+        customGrandTotalRefund.trim() !== ''
+          ? Math.max(0, parseFloat(customGrandTotalRefund) || 0)
+          : Math.round((preDiscountSum * (1 - numericTotalDiscountPct / 100)) * 100) / 100;
 
-      const totalRefund =
-        res.totalRefundAmount || itemsToSubmit.reduce((s, i) => s + i.itemRefund, 0);
+      const payload = {
+        patientName: returnPatientName.trim() || 'Cash Customer',
+        reason: returnReason.trim() || 'Patient Return',
+        totalDiscountPercent: numericTotalDiscountPct,
+        totalRefundAmount: computedGrandTotal,
+        items: itemsToSubmit.map(i => ({
+          batchId: i.batchId,
+          strips: i.strips,
+          looseQty: i.looseQty,
+          quantity: i.unitsToAdd,
+          discountPercent: i.discountPercent || 0,
+          refundAmount: i.itemRefund
+        }))
+      };
+
+      const res = editingReturn
+        ? await api.put<any>(
+            `/api/inventory/patient-returns/${encodeURIComponent(editingReturn.voucherNumber)}`,
+            payload,
+            { companyId: activeCompany.id }
+          )
+        : await api.post<any>(
+            '/api/inventory/quick-return',
+            payload,
+            {
+              companyId: activeCompany.id,
+              idempotencyKey: `multi-ret-${Date.now()}`
+            }
+          );
+
+      const totalRefund = res.totalRefundAmount ?? computedGrandTotal;
 
       // Create multi-item return slip for print & callback
       const slip: MultiItemReturnSlip = {
-        voucherNumber: res.voucherNumber || `RET-${Date.now()}`,
-        createdAt: new Date().toISOString(),
+        voucherNumber: res.voucherNumber || editingReturn?.voucherNumber || `RET-${Date.now()}`,
+        createdAt: res.createdAt || new Date().toISOString(),
         patientName: returnPatientName.trim() || 'Cash Customer',
         reason: returnReason.trim() || 'Patient Return',
         totalRefundAmount: totalRefund,
         totalUnitsAdded:
           res.totalUnitsAdded || itemsToSubmit.reduce((s, i) => s + i.unitsToAdd, 0),
         createdByUser: 'Staff',
-        items: itemsToSubmit.map(i => ({
-          medicineName: i.medicineName,
-          sku: i.sku,
-          batchNumber: i.batchNumber,
-          expiryDate: i.expiryDate,
-          unit: i.unit,
-          conversionFactor: i.conversionFactor,
-          strips: i.strips,
-          looseQty: i.looseQty,
-          unitsAdded: i.unitsToAdd,
-          mrp: i.unitRetailPrice,
-          discountPercent: i.discountPercent,
-          refundAmount: i.itemRefund
-        }))
+        items: Array.isArray(res.items) && res.items.length > 0
+          ? res.items
+          : itemsToSubmit.map(i => ({
+              medicineName: i.medicineName,
+              sku: i.sku,
+              batchNumber: i.batchNumber,
+              expiryDate: i.expiryDate,
+              unit: i.unit,
+              conversionFactor: i.conversionFactor,
+              strips: i.strips,
+              looseQty: i.looseQty,
+              unitsAdded: i.unitsToAdd,
+              mrp: i.unitRetailPrice,
+              discountPercent: i.discountPercent,
+              refundAmount: i.itemRefund
+            }))
       };
 
       setViewingSlip(slip);
@@ -726,7 +817,9 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                       color: 'var(--text-primary, #0f172a)'
                     }}
                   >
-                    Patient Medicine Return Terminal
+                    {editingReturn
+                      ? `Edit Patient Return (${editingReturn.voucherNumber})`
+                      : 'Patient Medicine Return Terminal'}
                   </h2>
                   <p
                     style={{
@@ -1477,6 +1570,83 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                 marginBottom: '1.4rem'
               }}
             >
+              {/* Items Subtotal & Total-Level Auto Discount Row */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingBottom: '0.6rem',
+                  marginBottom: '0.6rem',
+                  borderBottom: '1px dashed var(--border-color, #cbd5e1)',
+                  fontSize: '0.85rem'
+                }}
+              >
+                <span style={{ color: 'var(--text-secondary, #64748b)', fontWeight: '600' }}>
+                  Items Subtotal (Before Total Discount):
+                </span>
+                <span style={{ fontWeight: '700', color: 'var(--text-primary, #0f172a)' }}>
+                  ₹{sumOfCartRefunds.toFixed(2)}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingBottom: '0.75rem',
+                  marginBottom: '0.75rem',
+                  borderBottom: '1px solid var(--border-color, #cbd5e1)',
+                  gap: '0.75rem'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.85rem', fontWeight: '700', color: 'var(--text-primary, #0f172a)' }}>
+                    Total Return Discount (%):
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={totalDiscountPercent}
+                    onChange={e => setTotalDiscountPercent(e.target.value)}
+                    style={{
+                      width: '68px',
+                      padding: '0.3rem 0.5rem',
+                      borderRadius: '6px',
+                      border:
+                        numericTotalDiscountPct === 10
+                          ? '1.5px solid #10b981'
+                          : '1px solid var(--border-color, #cbd5e1)',
+                      background: 'var(--card-bg, #ffffff)',
+                      color: 'var(--text-primary, #0f172a)',
+                      fontWeight: '700',
+                      fontSize: '0.88rem',
+                      textAlign: 'right'
+                    }}
+                  />
+                  {numericTotalDiscountPct === 10 && (
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: '700',
+                        color: '#047857',
+                        background: 'rgba(16, 185, 129, 0.14)',
+                        padding: '0.15rem 0.45rem',
+                        borderRadius: '999px'
+                      }}
+                    >
+                      Auto 10%
+                    </span>
+                  )}
+                </div>
+                <span style={{ fontWeight: '700', color: '#059669', fontSize: '0.9rem' }}>
+                  −₹{totalDiscountAmount.toFixed(2)}
+                </span>
+              </div>
+
               <div
                 style={{
                   display: 'flex',
@@ -1575,11 +1745,13 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
               >
                 <RotateCcw size={17} />
                 {isProcessingReturn
-                  ? 'Processing Return...'
-                  : `Submit Return & Refund ₹${(
-                      effectiveGrandTotalRefund > 0
+                  ? editingReturn
+                    ? 'Saving Changes...'
+                    : 'Processing Return...'
+                  : `${editingReturn ? 'Save Return Changes' : 'Submit Return & Refund'} ₹${(
+                      returnCart.length > 0
                         ? effectiveGrandTotalRefund
-                        : calculatedCurrentItemRefund
+                        : previewSingleItemRefund
                     ).toFixed(2)}`}
               </button>
             </div>
