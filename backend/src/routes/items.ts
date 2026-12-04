@@ -446,8 +446,9 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
     });
 
     // If stock adjustment was requested
-    if (adjustedStock !== undefined) {
-      const newStock = Math.max(0, parseInt(adjustedStock) || 0);
+    if (adjustedStock !== undefined && adjustedStock !== null && String(adjustedStock).trim() !== '') {
+      const parsedStock = parseInt(String(adjustedStock), 10);
+      const newStock = isNaN(parsedStock) ? 0 : Math.max(0, parsedStock);
       const batches = await prisma.batch.findMany({
         where: { itemId: id, companyId },
         orderBy: { createdAt: 'desc' }
@@ -458,47 +459,100 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
         const diff = newStock - currentTotalStock;
 
         if (diff !== 0) {
-          if (batches.length === 1) {
-            await prisma.batch.update({
-              where: { id: batches[0].id },
-              data: { currentStock: newStock }
-            });
-            await prisma.stockLedger.create({
-              data: {
-                companyId,
-                itemId: id,
-                batchId: batches[0].id,
-                entryType: 'ADJUSTMENT',
-                quantity: diff,
-                unitPrice: batches[0].ptr,
-                createdBy: req.user!.userId,
-                notes: `Manual stock adjustment from catalog edit (${diff > 0 ? '+' : ''}${diff} units)`
-              }
-            });
-          } else {
-            const targetBatch = batchId ? batches.find(b => b.id === batchId) || batches[0] : batches[0];
-            const updatedBatchStock = Math.max(0, targetBatch.currentStock + diff);
-            const actualBatchDiff = updatedBatchStock - targetBatch.currentStock;
+          await prisma.$transaction(async (tx) => {
+            if (batchId) {
+              // Specific batch targeted
+              const targetBatch = batches.find(b => b.id === batchId) || batches[0];
+              const updatedBatchStock = Math.max(0, targetBatch.currentStock + diff);
+              const actualBatchDiff = updatedBatchStock - targetBatch.currentStock;
 
-            if (actualBatchDiff !== 0) {
-              await prisma.batch.update({
+              if (actualBatchDiff !== 0) {
+                await tx.batch.update({
+                  where: { id: targetBatch.id },
+                  data: { currentStock: updatedBatchStock }
+                });
+                await tx.stockLedger.create({
+                  data: {
+                    companyId,
+                    itemId: id,
+                    batchId: targetBatch.id,
+                    entryType: 'ADJUSTMENT',
+                    quantity: actualBatchDiff,
+                    unitPrice: targetBatch.ptr,
+                    createdBy: req.user!.userId,
+                    notes: `Stock adjustment for batch ${targetBatch.batchNumber} (${actualBatchDiff > 0 ? '+' : ''}${actualBatchDiff} units)`
+                  }
+                });
+              }
+            } else if (newStock === 0) {
+              // Zero out all batches that have non-zero stock
+              for (const b of batches) {
+                if (b.currentStock !== 0) {
+                  const batchDiff = -b.currentStock;
+                  await tx.batch.update({
+                    where: { id: b.id },
+                    data: { currentStock: 0 }
+                  });
+                  await tx.stockLedger.create({
+                    data: {
+                      companyId,
+                      itemId: id,
+                      batchId: b.id,
+                      entryType: 'ADJUSTMENT',
+                      quantity: batchDiff,
+                      unitPrice: b.ptr,
+                      createdBy: req.user!.userId,
+                      notes: `Manual stock adjustment to 0 from catalog edit (${batchDiff} units)`
+                    }
+                  });
+                }
+              }
+            } else if (diff < 0) {
+              // Reducing stock across batches: deduct from batches with positive stock
+              let remainingToDeduct = -diff;
+              for (const b of batches) {
+                if (remainingToDeduct <= 0) break;
+                if (b.currentStock <= 0) continue;
+                const deduct = Math.min(b.currentStock, remainingToDeduct);
+                await tx.batch.update({
+                  where: { id: b.id },
+                  data: { currentStock: b.currentStock - deduct }
+                });
+                await tx.stockLedger.create({
+                  data: {
+                    companyId,
+                    itemId: id,
+                    batchId: b.id,
+                    entryType: 'ADJUSTMENT',
+                    quantity: -deduct,
+                    unitPrice: b.ptr,
+                    createdBy: req.user!.userId,
+                    notes: `Manual stock adjustment from catalog edit (-${deduct} units)`
+                  }
+                });
+                remainingToDeduct -= deduct;
+              }
+            } else {
+              // Increasing stock: add diff to most recent batch
+              const targetBatch = batches[0];
+              await tx.batch.update({
                 where: { id: targetBatch.id },
-                data: { currentStock: updatedBatchStock }
+                data: { currentStock: targetBatch.currentStock + diff }
               });
-              await prisma.stockLedger.create({
+              await tx.stockLedger.create({
                 data: {
                   companyId,
                   itemId: id,
                   batchId: targetBatch.id,
                   entryType: 'ADJUSTMENT',
-                  quantity: actualBatchDiff,
+                  quantity: diff,
                   unitPrice: targetBatch.ptr,
                   createdBy: req.user!.userId,
-                  notes: `Stock adjustment for batch ${targetBatch.batchNumber} (${actualBatchDiff > 0 ? '+' : ''}${actualBatchDiff} units)`
+                  notes: `Manual stock adjustment from catalog edit (+${diff} units)`
                 }
               });
             }
-          }
+          });
         }
       } else if (newStock > 0) {
         // Create initial batch if none existed
