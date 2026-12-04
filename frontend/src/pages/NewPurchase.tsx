@@ -432,7 +432,7 @@ export default function NewPurchase({
               const yyyy = isNaN(expDate.getTime()) ? String(new Date().getFullYear() + 2).slice(-2) : String(expDate.getFullYear()).slice(-2);
 
               const packStr = pi.pack || (pi.item?.conversionFactor > 1 ? `1*${pi.item.conversionFactor}` : '1*10');
-              const factor = pi.item?.conversionFactor || pi.conversionFactor || parseRowPackFactor(packStr);
+              const factor = pi.pack ? parseRowPackFactor(packStr) : (pi.conversionFactor || pi.item?.conversionFactor || parseRowPackFactor(packStr));
               let formattedQty = String(pi.quantity || 1);
               let formattedFree = String(pi.freeQuantity || 0);
 
@@ -805,6 +805,7 @@ export default function NewPurchase({
           manufacturer: r.manufacturer?.trim() || undefined,
           hsnCode: r.hsnCode?.trim() || '3004',
           pack: r.pack || '1*10',
+          conversionFactor: parseRowPackFactor(r.pack),
           batchNumber: r.batchNumber.trim().toUpperCase(),
           expiryDate,
           quantity: r.quantity, // Preserve fractional string e.g. "20.4"

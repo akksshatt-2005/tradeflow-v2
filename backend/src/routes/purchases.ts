@@ -366,7 +366,9 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
 
       const packStr = (rawItem.pack || itemRecord?.name || medName || '').trim();
       const parsedPack = parsePackingString(packStr, defaultUnit, defaultFactor);
-      const factor = rawItem.conversionFactor ? Math.max(1, parseInt(rawItem.conversionFactor)) : (itemRecord?.conversionFactor || parsedPack.conversionFactor);
+      const factor = rawItem.conversionFactor
+        ? Math.max(1, parseInt(rawItem.conversionFactor))
+        : (rawItem.pack ? parsedPack.conversionFactor : (itemRecord?.conversionFactor || parsedPack.conversionFactor));
 
       const parsedQty = parsePharmaQuantity(rawItem.quantity, factor);
       const parsedFree = parsePharmaQuantity(rawItem.freeQuantity, factor);
@@ -766,7 +768,9 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
 
       const packStr = (rawItem.pack || itemRecord?.name || medName || '').trim();
       const parsedPack = parsePackingString(packStr, defaultUnit, defaultFactor);
-      const factor = rawItem.conversionFactor ? Math.max(1, parseInt(rawItem.conversionFactor)) : (itemRecord?.conversionFactor || parsedPack.conversionFactor);
+      const factor = rawItem.conversionFactor
+        ? Math.max(1, parseInt(rawItem.conversionFactor))
+        : (rawItem.pack ? parsedPack.conversionFactor : (itemRecord?.conversionFactor || parsedPack.conversionFactor));
 
       const parsedQty = parsePharmaQuantity(rawItem.quantity, factor);
       const parsedFree = parsePharmaQuantity(rawItem.freeQuantity, factor);
