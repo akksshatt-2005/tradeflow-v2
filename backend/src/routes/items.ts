@@ -51,7 +51,8 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
               mrp: true,
               ptr: true,
               pts: true,
-              currentStock: true
+              currentStock: true,
+              conversionFactor: true
             },
             orderBy: [
               { currentStock: 'desc' },
@@ -90,7 +91,8 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
           mrp: Number(b.mrp),
           ptr: Number(b.ptr),
           pts: Number(b.pts),
-          currentStock: b.currentStock
+          currentStock: b.currentStock,
+          conversionFactor: b.conversionFactor ?? item.conversionFactor
         })),
         createdAt: item.createdAt,
         updatedAt: item.updatedAt
@@ -389,7 +391,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
           mrp: Number(b.mrp),
           ptr: Number(b.ptr),
           pts: Number(b.pts),
-          currentStock: b.currentStock
+          currentStock: b.currentStock,
+          conversionFactor: b.conversionFactor ?? item.conversionFactor
         })),
         createdAt: item.createdAt,
         updatedAt: item.updatedAt
@@ -610,7 +613,8 @@ router.post('/:itemId/batches', idempotencyMiddleware, async (req: CompanyScoped
     mrp,
     ptr,
     pts,
-    openingStock
+    openingStock,
+    conversionFactor: batchConversionFactor
   } = req.body;
 
   if (!batchNumber || typeof batchNumber !== 'string' || batchNumber.trim().length === 0) {
@@ -634,6 +638,9 @@ router.post('/:itemId/batches', idempotencyMiddleware, async (req: CompanyScoped
   const numPtr = Number(ptr) || 0;
   const numPts = Number(pts) || numMrp;
   const initialStock = Math.max(0, parseInt(openingStock) || 0);
+  const parsedBatchFactor = batchConversionFactor !== undefined && batchConversionFactor !== null && String(batchConversionFactor).trim() !== ''
+    ? Math.max(1, parseInt(String(batchConversionFactor), 10) || 1)
+    : null;
 
   try {
     const item = await prisma.item.findFirst({
@@ -672,7 +679,8 @@ router.post('/:itemId/batches', idempotencyMiddleware, async (req: CompanyScoped
           mrp: numMrp,
           ptr: numPtr,
           pts: numPts,
-          currentStock: initialStock
+          currentStock: initialStock,
+          conversionFactor: parsedBatchFactor
         }
       });
 
@@ -702,7 +710,8 @@ router.post('/:itemId/batches', idempotencyMiddleware, async (req: CompanyScoped
         mrp: Number(result.mrp),
         ptr: Number(result.ptr),
         pts: Number(result.pts),
-        currentStock: result.currentStock
+        currentStock: result.currentStock,
+        conversionFactor: result.conversionFactor ?? item.conversionFactor
       },
       message: 'Batch added successfully'
     });
@@ -766,12 +775,14 @@ router.put('/:itemId/batches/:batchId', idempotencyMiddleware, async (req: Compa
     mrp,
     ptr,
     pts,
-    currentStock
+    currentStock,
+    conversionFactor: batchConversionFactor
   } = req.body;
 
   try {
     const existingBatch = await prisma.batch.findFirst({
-      where: { id: batchId, itemId, companyId }
+      where: { id: batchId, itemId, companyId },
+      include: { item: { select: { conversionFactor: true } } }
     });
 
     if (!existingBatch) {
@@ -792,6 +803,12 @@ router.put('/:itemId/batches/:batchId', idempotencyMiddleware, async (req: Compa
       updatedStock = Math.max(0, parseInt(currentStock) || 0);
     }
 
+    const updatedBatchFactor = batchConversionFactor !== undefined
+      ? (batchConversionFactor !== null && String(batchConversionFactor).trim() !== ''
+          ? Math.max(1, parseInt(String(batchConversionFactor), 10) || 1)
+          : null)
+      : existingBatch.conversionFactor;
+
     const diff = updatedStock - existingBatch.currentStock;
 
     const result = await prisma.$transaction(async (tx) => {
@@ -803,7 +820,8 @@ router.put('/:itemId/batches/:batchId', idempotencyMiddleware, async (req: Compa
           mrp: numMrp,
           ptr: numPtr,
           pts: numPts,
-          currentStock: updatedStock
+          currentStock: updatedStock,
+          conversionFactor: updatedBatchFactor
         }
       });
 
@@ -833,7 +851,8 @@ router.put('/:itemId/batches/:batchId', idempotencyMiddleware, async (req: Compa
         mrp: Number(result.mrp),
         ptr: Number(result.ptr),
         pts: Number(result.pts),
-        currentStock: result.currentStock
+        currentStock: result.currentStock,
+        conversionFactor: result.conversionFactor ?? existingBatch.item.conversionFactor
       },
       message: 'Batch updated successfully'
     });

@@ -170,6 +170,7 @@ model Batch {
   ptr          Decimal  @map("ptr") @db.Decimal(10, 2) // Price To Retailer (Cost Price)
   pts          Decimal  @map("pts") @db.Decimal(10, 2) // Price To Stockist (Selling Price)
   currentStock Int      @default(0) @map("current_stock") // in base units
+  conversionFactor Int? @map("conversion_factor") // Optional per-batch pack size (falls back to Item.conversionFactor)
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 

@@ -564,7 +564,8 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
               ptr: item.purchaseRate,
               mrp: item.mrp,
               pts: item.pts,
-              expiryDate: item.expiryDate
+              expiryDate: item.expiryDate,
+              conversionFactor: item.conversionFactor
             }
           });
         } else {
@@ -578,7 +579,8 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
               mrp: item.mrp,
               ptr: item.purchaseRate,
               pts: item.pts,
-              currentStock: totalUnitsInward
+              currentStock: totalUnitsInward,
+              conversionFactor: item.conversionFactor
             }
           });
         }
@@ -1022,7 +1024,8 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
               expiryDate: item.expiryDate,
               mrp: item.mrp,
               ptr: item.purchaseRate,
-              pts: item.pts
+              pts: item.pts,
+              conversionFactor: item.conversionFactor
             }
           });
         } else {
@@ -1035,7 +1038,8 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
               mrp: item.mrp,
               ptr: item.purchaseRate,
               pts: item.pts,
-              currentStock: totalUnitsInward
+              currentStock: totalUnitsInward,
+              conversionFactor: item.conversionFactor
             }
           });
         }

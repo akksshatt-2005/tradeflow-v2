@@ -243,7 +243,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
   // Gross MRP calculation before discount
   const grossCurrentItemAmount = React.useMemo(() => {
     if (!selectedReturnBatch || !selectedReturnItem) return 0;
-    const factor = selectedReturnItem.conversionFactor || 1;
+    const factor = selectedReturnBatch.conversionFactor || selectedReturnItem.conversionFactor || 1;
     const strips = Math.max(0, parseInt(returnStrips) || 0);
     const loose = Math.max(0, parseInt(returnLoose) || 0);
     const mrp =
@@ -274,7 +274,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
       return;
     }
 
-    const factor = selectedReturnItem.conversionFactor || 1;
+    const factor = selectedReturnBatch.conversionFactor || selectedReturnItem.conversionFactor || 1;
     const strips = Math.max(0, parseInt(returnStrips) || 0);
     const loose = Math.max(0, parseInt(returnLoose) || 0);
     const totalUnits = strips * factor + loose;
@@ -359,7 +359,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
 
     // If staff picked a medicine but forgot to click "+ Add Medicine", auto-add it
     if (selectedReturnItem && selectedReturnBatch) {
-      const factor = selectedReturnItem.conversionFactor || 1;
+      const factor = selectedReturnBatch.conversionFactor || selectedReturnItem.conversionFactor || 1;
       const strips = Math.max(0, parseInt(returnStrips) || 0);
       const loose = Math.max(0, parseInt(returnLoose) || 0);
       const totalUnits = strips * factor + loose;

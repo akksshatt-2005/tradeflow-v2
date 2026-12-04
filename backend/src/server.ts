@@ -154,6 +154,7 @@ async function ensureTables() {
       "ptr" DECIMAL(10,2) NOT NULL,
       "pts" DECIMAL(10,2) NOT NULL,
       "current_stock" INTEGER NOT NULL DEFAULT 0,
+      "conversion_factor" INTEGER,
       "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT "batches_company_id_item_id_batch_number_key" UNIQUE ("company_id", "item_id", "batch_number")
@@ -436,6 +437,9 @@ async function ensureTables() {
     `ALTER TABLE "parties" ADD COLUMN IF NOT EXISTS "ledger_category" TEXT DEFAULT 'REGISTERED'`,
     `ALTER TABLE "parties" ADD COLUMN IF NOT EXISTS "default_doctor_name" TEXT`,
     `ALTER TABLE "parties" ADD COLUMN IF NOT EXISTS "default_doctor_reg_no" TEXT`,
+
+    // Batch columns
+    `ALTER TABLE "batches" ADD COLUMN IF NOT EXISTS "conversion_factor" INTEGER`,
 
     // Purchase items columns
     `ALTER TABLE "purchase_items" ADD COLUMN IF NOT EXISTS "pack" TEXT DEFAULT '10 TAB'`,

@@ -45,6 +45,7 @@ interface MedicineItem {
     ptr: number;
     pts: number;
     currentStock: number;
+    conversionFactor?: number;
   }>;
 }
 
@@ -454,7 +455,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
     const unitPrice = Number(defaultBatch.mrp) || Number(defaultBatch.pts) || 0;
     const catalogGst = Number(item.gstRate) !== undefined && !isNaN(Number(item.gstRate)) ? Number(item.gstRate) : 5.0;
     const gstRate = isGstBill ? catalogGst : 0;
-    const factor = item.conversionFactor || 1;
+    const factor = defaultBatch.conversionFactor || item.conversionFactor || 1;
 
     // Default 1 Strip
     const strips = 1;
@@ -1646,11 +1647,14 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                             onChange={e => {
                               const b = batches.find(x => x.id === e.target.value);
                               if (b) {
+                                const bFactor = b.conversionFactor || medicine?.conversionFactor || 1;
                                 updateLineItem(idx, {
                                   batchId: b.id,
                                   batchNumber: b.batchNumber,
                                   expiryDate: b.expiryDate,
                                   currentStock: b.currentStock,
+                                  conversionFactor: bFactor,
+                                  pack: bFactor > 1 ? `${bFactor} ${medicine?.unit || 'TAB'}` : (medicine?.unit || item.pack),
                                   mrp: Number(b.mrp),
                                   unitPrice: Number(b.mrp) || Number(b.pts) || 0
                                 });
@@ -1673,7 +1677,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                             }}
                           >
                             {batches.map(b => {
-                              const factor = medicine?.conversionFactor || 1;
+                              const factor = b.conversionFactor || medicine?.conversionFactor || 1;
                               const strips = factor > 1 ? Math.floor(b.currentStock / factor) : b.currentStock;
                               const loose = factor > 1 ? b.currentStock % factor : 0;
                               const stockStr = factor > 1
@@ -1682,7 +1686,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
                               return (
                                 <option key={b.id} value={b.id}>
-                                  {b.batchNumber} — Stock: {stockStr} | Exp: {formatDateLabel(b.expiryDate)}
+                                  {b.batchNumber}{factor > 1 ? ` (1*${factor})` : ''} — Stock: {stockStr} | Exp: {formatDateLabel(b.expiryDate)}
                                 </option>
                               );
                             })}
@@ -1704,7 +1708,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                           }}>
                             <span>{item.batchNumber}</span>
                             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: '500' }}>
-                              ({item.currentStock ?? medicine?.batches?.[0]?.currentStock ?? 0} {medicine && medicine.conversionFactor > 1 ? `(${Math.floor((item.currentStock || 0) / medicine.conversionFactor)} Str)` : 'units'})
+                              ({item.currentStock ?? medicine?.batches?.[0]?.currentStock ?? 0} {(item.conversionFactor || medicine?.conversionFactor || 1) > 1 ? `(${Math.floor((item.currentStock || 0) / (item.conversionFactor || medicine?.conversionFactor || 1))} Str)` : 'units'})
                             </span>
                           </div>
                         )}

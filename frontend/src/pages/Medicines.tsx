@@ -33,6 +33,7 @@ interface BatchInfo {
   ptr: number;
   pts: number;
   currentStock: number;
+  conversionFactor?: number;
 }
 
 interface MedicineItem {
@@ -116,6 +117,7 @@ export default function Medicines() {
   const [batchOpeningStock, setBatchOpeningStock] = useState('');
   const [batchOpeningStrips, setBatchOpeningStrips] = useState('');
   const [batchOpeningLoose, setBatchOpeningLoose] = useState('');
+  const [batchPackFactor, setBatchPackFactor] = useState('10');
   const [submittingBatch, setSubmittingBatch] = useState(false);
 
   // Edit Batch State
@@ -127,6 +129,7 @@ export default function Medicines() {
   const [editBatchPtr, setEditBatchPtr] = useState('');
   const [editBatchStrips, setEditBatchStrips] = useState('');
   const [editBatchLoose, setEditBatchLoose] = useState('');
+  const [editBatchPackFactor, setEditBatchPackFactor] = useState('10');
   const [submittingBatchEdit, setSubmittingBatchEdit] = useState(false);
 
   // Edit Medicine State
@@ -429,7 +432,7 @@ export default function Medicines() {
       const lastDay = new Date(year, month, 0).getDate();
       const expiryDateStr = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-      const factor = selectedItemForBatch.conversionFactor || 1;
+      const factor = Math.max(1, parseInt(batchPackFactor) || selectedItemForBatch.conversionFactor || 1);
       let totalOpeningUnits = 0;
       if (factor > 1) {
         const strips = parseInt(batchOpeningStrips) || 0;
@@ -445,7 +448,8 @@ export default function Medicines() {
         mrp: parseFloat(batchMrp) || 0,
         ptr: parseFloat(batchPtr) || 0,
         pts: parseFloat(batchMrp) || 0,
-        openingStock: totalOpeningUnits
+        openingStock: totalOpeningUnits,
+        conversionFactor: factor
       }, {
         companyId: activeCompany.id
       });
@@ -480,7 +484,8 @@ export default function Medicines() {
     }
     setEditBatchMrp(String(batch.mrp || ''));
     setEditBatchPtr(String(batch.ptr || ''));
-    const factor = item.conversionFactor || 1;
+    const factor = batch.conversionFactor ?? item.conversionFactor ?? 1;
+    setEditBatchPackFactor(String(factor));
     setEditBatchStrips(String(Math.floor(batch.currentStock / factor)));
     setEditBatchLoose(String(batch.currentStock % factor));
   };
@@ -498,7 +503,7 @@ export default function Medicines() {
       const lastDay = new Date(year, month, 0).getDate();
       const expiryDateStr = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
 
-      const factor = editingBatchInfo.item.conversionFactor || 1;
+      const factor = Math.max(1, parseInt(editBatchPackFactor) || editingBatchInfo.batch.conversionFactor || editingBatchInfo.item.conversionFactor || 1);
       const totalUnits = (parseInt(editBatchStrips) || 0) * factor + (parseInt(editBatchLoose) || 0);
 
       await api.put(`/api/items/${editingBatchInfo.item.id}/batches/${editingBatchInfo.batch.id}`, {
@@ -507,7 +512,8 @@ export default function Medicines() {
         mrp: parseFloat(editBatchMrp) || 0,
         ptr: parseFloat(editBatchPtr) || 0,
         pts: parseFloat(editBatchMrp) || 0,
-        currentStock: totalUnits
+        currentStock: totalUnits,
+        conversionFactor: factor
       }, {
         companyId: activeCompany.id
       });
@@ -1016,6 +1022,7 @@ export default function Medicines() {
                       <button
                         onClick={() => {
                           setSelectedItemForBatch(item);
+                          setBatchPackFactor(String(item.conversionFactor || 1));
                           setShowBatchModal(true);
                         }}
                         className="btn btn-secondary"
@@ -1255,6 +1262,7 @@ export default function Medicines() {
                     const item = alertDetailItem;
                     setAlertDetailItem(null);
                     setSelectedItemForBatch(item);
+                    setBatchPackFactor(String(item.conversionFactor || 1));
                     setShowBatchModal(true);
                   }}
                   className="btn btn-primary"
@@ -1641,7 +1649,22 @@ export default function Medicines() {
                 </div>
               </div>
 
-              {selectedItemForBatch.conversionFactor > 1 ? (
+              <div className="form-group">
+                <label className="label">Pack Size for this Batch (Tabs / Units per Strip)</label>
+                <input
+                  type="number"
+                  min="1"
+                  placeholder={String(selectedItemForBatch.conversionFactor || 1)}
+                  value={batchPackFactor}
+                  onChange={(e) => setBatchPackFactor(e.target.value)}
+                  className="input"
+                />
+                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '3px' }}>
+                  Defaults to medicine pack (1*{selectedItemForBatch.conversionFactor || 1}). Change to e.g. 15 if this new batch is 1*15.
+                </div>
+              </div>
+
+              {(parseInt(batchPackFactor) || selectedItemForBatch.conversionFactor || 1) > 1 ? (
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px' }}>
                   <label className="label" style={{ fontWeight: 700, color: '#1e293b', marginBottom: '8px', display: 'block' }}>
                     Opening Stock (Strips + Loose Tablets)
@@ -1671,7 +1694,7 @@ export default function Medicines() {
                     </div>
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#0284c7', fontWeight: 600, marginTop: '8px' }}>
-                    Total Units to Inward: {((parseInt(batchOpeningStrips) || 0) * selectedItemForBatch.conversionFactor) + (parseInt(batchOpeningLoose) || 0)} Tablets ({parseInt(batchOpeningStrips) || 0} Strips + {parseInt(batchOpeningLoose) || 0} Tabs)
+                    Total Units to Inward: {((parseInt(batchOpeningStrips) || 0) * Math.max(1, parseInt(batchPackFactor) || selectedItemForBatch.conversionFactor || 1)) + (parseInt(batchOpeningLoose) || 0)} Tablets ({parseInt(batchOpeningStrips) || 0} Strips + {parseInt(batchOpeningLoose) || 0} Tabs)
                   </div>
                 </div>
               ) : (
@@ -1752,10 +1775,16 @@ export default function Medicines() {
                     {viewingItemBatches.batches.map(b => {
                       const exp = new Date(b.expiryDate);
                       const isExpired = exp < new Date();
+                      const bFactor = b.conversionFactor ?? viewingItemBatches.conversionFactor ?? 1;
                       return (
                         <tr key={b.id} style={{ borderBottom: '1px solid var(--border)' }}>
                           <td style={{ padding: '10px 12px', fontFamily: 'monospace', fontWeight: 600 }}>
                             {b.batchNumber}
+                            {bFactor > 1 && (
+                              <span style={{ marginLeft: '6px', fontSize: '10px', fontFamily: 'sans-serif', background: '#f1f5f9', color: '#475569', padding: '1px 5px', borderRadius: '4px' }}>
+                                1*{bFactor}
+                              </span>
+                            )}
                           </td>
                           <td style={{ padding: '10px 12px', color: isExpired ? 'var(--status-danger)' : 'var(--text-main)' }}>
                             {exp.toLocaleDateString('en-IN', { month: 'short', year: 'numeric' })}
@@ -1764,12 +1793,12 @@ export default function Medicines() {
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>₹{b.mrp.toFixed(2)}</td>
                           <td style={{ padding: '10px 12px', textAlign: 'right' }}>₹{b.ptr.toFixed(2)}</td>
                           <td style={{ padding: '10px 12px', textAlign: 'right', fontWeight: 700 }}>
-                            {viewingItemBatches.conversionFactor > 1 ? (
+                            {bFactor > 1 ? (
                               (() => {
                                 const isNeg = b.currentStock < 0;
                                 const abs = Math.abs(b.currentStock);
-                                const str = Math.floor(abs / viewingItemBatches.conversionFactor);
-                                const tab = abs % viewingItemBatches.conversionFactor;
+                                const str = Math.floor(abs / bFactor);
+                                const tab = abs % bFactor;
                                 const sign = isNeg ? '-' : '';
                                 if (str > 0 && tab > 0) return `${sign}${str} Str + ${tab} Tab (${b.currentStock})`;
                                 if (str > 0) return `${sign}${str} Str (${b.currentStock})`;
@@ -1930,7 +1959,18 @@ export default function Medicines() {
                 </div>
               </div>
 
-              {editingBatchInfo.item.conversionFactor > 1 ? (
+              <div className="form-group">
+                <label className="label">Pack Size for this Batch (Tabs / Units per Strip)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={editBatchPackFactor}
+                  onChange={(e) => setEditBatchPackFactor(e.target.value)}
+                  className="input"
+                />
+              </div>
+
+              {(parseInt(editBatchPackFactor) || editingBatchInfo.batch.conversionFactor || editingBatchInfo.item.conversionFactor || 1) > 1 ? (
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px' }}>
                   <label className="label" style={{ fontWeight: 700, color: '#1e293b', marginBottom: '8px', display: 'block' }}>
                     Batch Stock (Strips + Loose Tablets)
@@ -1960,7 +2000,7 @@ export default function Medicines() {
                     </div>
                   </div>
                   <div style={{ fontSize: '11.5px', color: '#0284c7', fontWeight: 600, marginTop: '8px' }}>
-                    Total Units: {((parseInt(editBatchStrips) || 0) * (editingBatchInfo.item.conversionFactor || 1)) + (parseInt(editBatchLoose) || 0)} Tablets
+                    Total Units: {((parseInt(editBatchStrips) || 0) * Math.max(1, parseInt(editBatchPackFactor) || editingBatchInfo.batch.conversionFactor || editingBatchInfo.item.conversionFactor || 1)) + (parseInt(editBatchLoose) || 0)} Tablets
                   </div>
                 </div>
               ) : (

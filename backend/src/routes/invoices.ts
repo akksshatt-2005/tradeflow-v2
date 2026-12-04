@@ -96,6 +96,9 @@ router.get('/fefo-suggestions', async (req: CompanyScopedRequest, res: Response)
         itemId,
         currentStock: { gt: 0 }
       },
+      include: {
+        item: { select: { conversionFactor: true } }
+      },
       orderBy: [
         { expiryDate: 'asc' },
         { createdAt: 'asc' }
@@ -124,6 +127,7 @@ router.get('/fefo-suggestions', async (req: CompanyScopedRequest, res: Response)
         mrp: Number(b.mrp),
         ptr: Number(b.ptr),
         pts: Number(b.pts),
+        conversionFactor: b.conversionFactor ?? b.item?.conversionFactor ?? 1,
         suggestedAllocation: allocatedQty
       };
     });
@@ -207,7 +211,8 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
                 select: {
                   ptr: true,
                   mrp: true,
-                  pts: true
+                  pts: true,
+                  conversionFactor: true
                 }
               },
               item: {
@@ -236,7 +241,7 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
       let invoiceMrpVal = 0;
 
       for (const itm of inv.items) {
-        const factor = itm.item?.conversionFactor || 1;
+        const factor = itm.batch?.conversionFactor ?? itm.item?.conversionFactor ?? 1;
         const ptr = Number(itm.batch?.ptr || itm.batch?.pts || 0);
         const itmMrp = Number(itm.mrp || itm.batch?.mrp || itm.unitPrice || 0);
 
@@ -541,7 +546,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
         return;
       }
 
-      const factor = batch.item?.conversionFactor || (rawItem.pack ? parseInt(rawItem.pack) : 1) || 1;
+      const factor = batch.conversionFactor ?? batch.item?.conversionFactor ?? (rawItem.pack ? parseInt(rawItem.pack) : 1) ?? 1;
       const unitPrice = parseFloat(rawItem.unitPrice) || Number(batch.mrp) || Number(batch.pts);
       const mrp = parseFloat(rawItem.mrp) || Number(batch.mrp);
       const discountPct = Math.max(0, Math.min(100, parseFloat(rawItem.discountPercent) || 0));
@@ -949,7 +954,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
         return;
       }
 
-      const factor = batch.item?.conversionFactor || (rawItem.pack ? parseInt(rawItem.pack) : 1) || 1;
+      const factor = batch.conversionFactor ?? batch.item?.conversionFactor ?? (rawItem.pack ? parseInt(rawItem.pack) : 1) ?? 1;
       const unitPrice = parseFloat(rawItem.unitPrice) || Number(batch.mrp) || Number(batch.pts);
       const mrp = parseFloat(rawItem.mrp) || Number(batch.mrp);
       const discountPct = Math.max(0, Math.min(100, parseFloat(rawItem.discountPercent) || 0));

@@ -44,7 +44,7 @@ router.get('/summary', async (req: CompanyScopedRequest, res: Response) => {
     let expiredCount = 0;
 
     batches.forEach(b => {
-      const factor = Math.max(1, b.item.conversionFactor || 1);
+      const factor = Math.max(1, b.conversionFactor ?? b.item.conversionFactor ?? 1);
       totalStockUnits += b.currentStock;
       totalStockValueCost += (b.currentStock / factor) * Number(b.ptr);
       totalStockValueRetail += (b.currentStock / factor) * Number(b.mrp);
@@ -104,7 +104,7 @@ router.get('/expiring', async (req: CompanyScopedRequest, res: Response) => {
       const exp = new Date(b.expiryDate);
       const diffTime = exp.getTime() - now.getTime();
       const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      const factor = Math.max(1, b.item.conversionFactor || 1);
+      const factor = Math.max(1, b.conversionFactor ?? b.item.conversionFactor ?? 1);
 
       return {
         batchId: b.id,
@@ -172,7 +172,7 @@ router.get('/batches', async (req: CompanyScopedRequest, res: Response) => {
       batchNumber: b.batchNumber,
       expiryDate: b.expiryDate.toISOString(),
       currentStock: b.currentStock,
-      conversionFactor: b.item.conversionFactor || 1,
+      conversionFactor: b.conversionFactor ?? b.item.conversionFactor ?? 1,
       unit: b.item.unit,
       mrp: Number(b.mrp),
       ptr: Number(b.ptr),
@@ -283,7 +283,7 @@ router.get('/patient-returns', async (req: CompanyScopedRequest, res: Response) 
       where: whereClause,
       include: {
         item: { select: { id: true, name: true, sku: true, unit: true, conversionFactor: true } },
-        batch: { select: { id: true, batchNumber: true, expiryDate: true, mrp: true, ptr: true, pts: true, currentStock: true } },
+        batch: { select: { id: true, batchNumber: true, expiryDate: true, mrp: true, ptr: true, pts: true, currentStock: true, conversionFactor: true } },
         user: {
           select: { id: true, username: true }
         }
@@ -302,7 +302,7 @@ router.get('/patient-returns', async (req: CompanyScopedRequest, res: Response) 
         return !l.notes.includes('Reversal for Edited') && !l.notes.includes('Reversal for Cancelled') && !l.notes.includes('Invoice Edit');
       })
       .map(l => {
-        const factor = l.item.conversionFactor || 1;
+        const factor = l.batch?.conversionFactor ?? l.item.conversionFactor ?? 1;
         const units = Math.abs(l.quantity);
         totalUnitsReturned += units;
 
@@ -554,7 +554,7 @@ async function preparePatientReturnItems(
       throw Object.assign(new Error(`Batch ID "${raw.batchId}" not found in company`), { statusCode: 404 });
     }
 
-    const factor = batch.item.conversionFactor || 1;
+    const factor = batch.conversionFactor ?? batch.item.conversionFactor ?? 1;
     const numStrips = Math.max(0, parseInt(String(raw.strips || 0)) || 0);
     const numLoose = Math.max(0, parseInt(String(raw.looseQty || 0)) || 0);
     const directQty = Math.max(0, parseInt(String(raw.quantity || 0)) || 0);
