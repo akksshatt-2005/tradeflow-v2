@@ -599,7 +599,8 @@ router.get('/gstr2', requireCompany, async (req: CompanyScopedRequest, res: Resp
     const purchases = await prisma.purchase.findMany({
       where: {
         companyId,
-        purchaseDate: { gte: start, lte: end }
+        purchaseDate: { gte: start, lte: end },
+        status: { not: 'CANCELLED' }
       },
       include: {
         supplier: {
@@ -799,6 +800,9 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
         include: {
           item: {
             select: { hsnCode: true, name: true, unit: true }
+          },
+          purchase: {
+            select: { igstAmount: true }
           }
         }
       });
@@ -819,13 +823,17 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
 
         const taxable = Number(item.taxableValue || 0);
         const gst = Number(item.gstAmount || 0);
+        const isInterStatePurchase = Number(item.purchase?.igstAmount || 0) > 0;
         const halfGst = Math.round((gst / 2) * 100) / 100;
 
         existing.quantity += item.quantity;
         existing.taxableAmount += taxable;
-        existing.cgstAmount += halfGst;
-        existing.sgstAmount += (gst - halfGst);
-        existing.igstAmount += 0;
+        if (isInterStatePurchase) {
+          existing.igstAmount += gst;
+        } else {
+          existing.cgstAmount += halfGst;
+          existing.sgstAmount += (gst - halfGst);
+        }
         existing.totalAmount += Number(item.totalAmount || 0);
 
         hsnMap.set(hsn, existing);
