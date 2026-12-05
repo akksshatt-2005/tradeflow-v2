@@ -749,6 +749,9 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
         include: {
           item: {
             select: { hsnCode: true, name: true, unit: true }
+          },
+          invoice: {
+            select: { billDiscountPct: true }
           }
         }
       });
@@ -767,12 +770,20 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
           totalAmount: 0
         };
 
+        const billDiscPct = Math.max(0, Math.min(100, Number(item.invoice?.billDiscountPct || 0)));
+        const discountMultiplier = 1 - (billDiscPct / 100);
+        const effTaxable = Math.round(Number(item.taxableAmount || 0) * discountMultiplier * 100) / 100;
+        const cgst = Number(item.cgstAmount || 0);
+        const sgst = Number(item.sgstAmount || 0);
+        const igst = Number(item.igstAmount || 0);
+        const effTotal = Math.round((effTaxable + cgst + sgst + igst) * 100) / 100;
+
         existing.quantity += item.quantity;
-        existing.taxableAmount += Number(item.taxableAmount || 0);
-        existing.cgstAmount += Number(item.cgstAmount || 0);
-        existing.sgstAmount += Number(item.sgstAmount || 0);
-        existing.igstAmount += Number(item.igstAmount || 0);
-        existing.totalAmount += Number(item.totalAmount || 0);
+        existing.taxableAmount += effTaxable;
+        existing.cgstAmount += cgst;
+        existing.sgstAmount += sgst;
+        existing.igstAmount += igst;
+        existing.totalAmount += effTotal;
 
         hsnMap.set(hsn, existing);
       }
