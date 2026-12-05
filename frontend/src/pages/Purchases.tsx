@@ -5,6 +5,7 @@ import { getLocalDateString } from '../utils/dateUtils';
 import * as XLSX from 'xlsx';
 
 import NewPurchase from './NewPurchase';
+import PaginationBar from '../components/PaginationBar';
 import {
   Truck,
   Plus,
@@ -93,7 +94,13 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAID' | 'PARTIAL' | 'UNPAID'>('ALL');
   const [search, setSearch] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const BILLS_PER_PAGE = 25;
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, statusFilter]);
 
   // View / Creation State (Synced with sidebar vs dashboard routing)
   const [showNewPurchase, setShowNewPurchase] = useState(initialShowNewPurchase);
@@ -512,7 +519,9 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
                 </td>
               </tr>
             ) : (
-              filtered.map(p => {
+              filtered
+                .slice((currentPage - 1) * BILLS_PER_PAGE, currentPage * BILLS_PER_PAGE)
+                .map(p => {
                 const isPaid = p.status === 'PAID';
                 const isPartial = p.status === 'PARTIAL';
 
@@ -627,6 +636,13 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
             )}
           </tbody>
         </table>
+        <PaginationBar
+          currentPage={currentPage}
+          totalItems={filtered.length}
+          pageSize={BILLS_PER_PAGE}
+          onPageChange={setCurrentPage}
+          itemLabel="purchase bills"
+        />
       </div>
 
       {/* Modal: View Purchase Bill Details */}

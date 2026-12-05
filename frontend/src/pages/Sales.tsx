@@ -12,6 +12,7 @@ import MultiPatientReturnModal, {
 } from '../components/MultiPatientReturnModal';
 import MultiItemReturnSlipModal from '../components/MultiItemReturnSlipModal';
 import { TaxInvoiceModal } from '../components/TaxInvoiceModal';
+import PaginationBar from '../components/PaginationBar';
 import {
   ShoppingCart,
   Plus,
@@ -614,6 +615,20 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
   const b2bCount = useMemo(() => {
     return invoices.filter(inv => Boolean((inv.customerGstin && inv.customerGstin.trim().length >= 10) || (inv.party?.gstin && inv.party.gstin.trim().length >= 10))).length;
   }, [invoices]);
+
+  const BILLS_PER_PAGE = 25;
+  const [invoicePage, setInvoicePage] = useState(1);
+  const [returnsPage, setReturnsPage] = useState(1);
+
+  useEffect(() => {
+    setInvoicePage(1);
+    setReturnsPage(1);
+  }, [search, period, saleFilter, customStartDate, customEndDate, activeTab]);
+
+  const paginatedInvoices = useMemo(() => {
+    const start = (invoicePage - 1) * BILLS_PER_PAGE;
+    return filteredInvoices.slice(start, start + BILLS_PER_PAGE);
+  }, [filteredInvoices, invoicePage]);
 
   const b2cCount = useMemo(() => {
     return Math.max(0, invoices.length - b2bCount);
@@ -1414,7 +1429,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredInvoices.map(inv => (
+                  {paginatedInvoices.map(inv => (
                     <tr key={inv.id} style={{ borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
                       <td style={{ padding: '0.5rem 0.9rem', fontWeight: '700', color: 'var(--brand-teal)', whiteSpace: 'nowrap' }}>
                         {inv.invoiceNumber}
@@ -1623,6 +1638,13 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                currentPage={invoicePage}
+                totalItems={filteredInvoices.length}
+                pageSize={BILLS_PER_PAGE}
+                onPageChange={setInvoicePage}
+                itemLabel="bills"
+              />
             </div>
           )}
         </div>
@@ -1689,7 +1711,9 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredGroupedReturns.map(grp => {
+                  {filteredGroupedReturns
+                    .slice((returnsPage - 1) * BILLS_PER_PAGE, returnsPage * BILLS_PER_PAGE)
+                    .map(grp => {
                     const isExpanded = !!expandedVouchers[grp.voucherNumber];
                     const itemsCount = grp.items.length;
 
@@ -1961,6 +1985,13 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   })}
                 </tbody>
               </table>
+              <PaginationBar
+                currentPage={returnsPage}
+                totalItems={filteredGroupedReturns.length}
+                pageSize={BILLS_PER_PAGE}
+                onPageChange={setReturnsPage}
+                itemLabel="return vouchers"
+              />
             </div>
           )}
         </div>
