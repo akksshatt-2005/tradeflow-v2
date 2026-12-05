@@ -759,10 +759,12 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
 
       for (const item of items) {
         const hsn = (item.item?.hsnCode || '3004').trim();
-        const existing = hsnMap.get(hsn) || {
+        const uqc = (item.item?.unit || 'STRIP').trim().toUpperCase();
+        const key = `${hsn}::${uqc}`;
+        const existing = hsnMap.get(key) || {
           hsnCode: hsn,
           description: hsn === '3004' ? 'Medicaments (Formulations)' : (hsn === '3006' ? 'Pharmaceutical Goods' : 'Medical Items'),
-          uqc: item.item?.unit || 'STRIP',
+          uqc,
           quantity: 0,
           taxableAmount: 0,
           cgstAmount: 0,
@@ -786,7 +788,7 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
         existing.igstAmount += igst;
         existing.totalAmount += effTotal;
 
-        hsnMap.set(hsn, existing);
+        hsnMap.set(key, existing);
       }
     } else {
       const items = await prisma.purchaseItem.findMany({
@@ -809,10 +811,12 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
 
       for (const item of items) {
         const hsn = (item.item?.hsnCode || '3004').trim();
-        const existing = hsnMap.get(hsn) || {
+        const uqc = (item.item?.unit || 'STRIP').trim().toUpperCase();
+        const key = `${hsn}::${uqc}`;
+        const existing = hsnMap.get(key) || {
           hsnCode: hsn,
           description: hsn === '3004' ? 'Medicaments (Formulations)' : (hsn === '3006' ? 'Pharmaceutical Goods' : 'Medical Items'),
-          uqc: item.item?.unit || 'STRIP',
+          uqc,
           quantity: 0,
           taxableAmount: 0,
           cgstAmount: 0,
@@ -836,19 +840,21 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
         }
         existing.totalAmount += Number(item.totalAmount || 0);
 
-        hsnMap.set(hsn, existing);
+        hsnMap.set(key, existing);
       }
     }
 
-    const hsnList = Array.from(hsnMap.values()).map(h => ({
-      ...h,
-      taxableAmount: Math.round(h.taxableAmount * 100) / 100,
-      cgstAmount: Math.round(h.cgstAmount * 100) / 100,
-      sgstAmount: Math.round(h.sgstAmount * 100) / 100,
-      igstAmount: Math.round(h.igstAmount * 100) / 100,
-      totalTax: Math.round((h.cgstAmount + h.sgstAmount + h.igstAmount) * 100) / 100,
-      totalAmount: Math.round(h.totalAmount * 100) / 100
-    }));
+    const hsnList = Array.from(hsnMap.values())
+      .map(h => ({
+        ...h,
+        taxableAmount: Math.round(h.taxableAmount * 100) / 100,
+        cgstAmount: Math.round(h.cgstAmount * 100) / 100,
+        sgstAmount: Math.round(h.sgstAmount * 100) / 100,
+        igstAmount: Math.round(h.igstAmount * 100) / 100,
+        totalTax: Math.round((h.cgstAmount + h.sgstAmount + h.igstAmount) * 100) / 100,
+        totalAmount: Math.round(h.totalAmount * 100) / 100
+      }))
+      .sort((a, b) => a.hsnCode.localeCompare(b.hsnCode) || b.totalAmount - a.totalAmount);
 
     res.json({
       period: {

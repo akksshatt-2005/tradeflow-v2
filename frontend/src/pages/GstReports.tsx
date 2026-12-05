@@ -800,7 +800,7 @@ export default function GstReports() {
                     </thead>
                     <tbody style={{ fontFamily: 'monospace' }}>
                       {hsnData.map(hsn => (
-                        <tr key={hsn.hsnCode} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <tr key={`${hsn.hsnCode}-${hsn.uqc}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
                           <td style={{ padding: '9px 12px', fontWeight: 700, color: '#0f766e' }}>{hsn.hsnCode}</td>
                           <td style={{ padding: '9px 12px', fontFamily: 'sans-serif', color: '#1e293b' }}>{hsn.description}</td>
                           <td style={{ padding: '9px 12px', color: '#64748b' }}>{hsn.uqc}</td>
