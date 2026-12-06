@@ -5,7 +5,7 @@ import { idempotencyMiddleware } from '../middleware/idempotency.js';
 import { requireActiveLicense } from '../middleware/licenseCheck.js';
 import prisma from '../prisma.js';
 import { generateUniqueItemSku } from '../utils/skuGenerator.js';
-import { parseRecordDate } from '../utils/dateUtils.js';
+import { parseRecordDate, parseFilterStartDate, parseFilterEndDate } from '../utils/dateUtils.js';
 
 
 export function parsePackingString(packStr?: string | null, defaultUnit = 'STRIP', defaultFactor = 10): { unit: string; conversionFactor: number } {
@@ -178,12 +178,30 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
   const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : '';
   const supplierId = typeof req.query.supplierId === 'string' ? req.query.supplierId.trim() : '';
+  const startDate = typeof req.query.startDate === 'string' ? req.query.startDate.trim() : '';
+  const endDate = typeof req.query.endDate === 'string' ? req.query.endDate.trim() : '';
   const page = Math.max(1, parseInt(req.query.page as string) || 1);
-  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 50));
+  const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit as string) || 500));
   const skip = (page - 1) * limit;
 
   try {
     const where: any = { companyId };
+    const paymentWhere: any = { companyId, paymentType: 'PAYMENT_OUT' };
+
+    const parsedStart = parseFilterStartDate(startDate);
+    const parsedEnd = parseFilterEndDate(endDate);
+    if (parsedStart || parsedEnd) {
+      where.purchaseDate = {};
+      paymentWhere.paymentDate = {};
+      if (parsedStart) {
+        where.purchaseDate.gte = parsedStart;
+        paymentWhere.paymentDate.gte = parsedStart;
+      }
+      if (parsedEnd) {
+        where.purchaseDate.lte = parsedEnd;
+        paymentWhere.paymentDate.lte = parsedEnd;
+      }
+    }
 
     if (status && ['PAID', 'PARTIAL', 'UNPAID'].includes(status)) {
       where.status = status;
@@ -191,6 +209,7 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
 
     if (supplierId) {
       where.supplierId = supplierId;
+      paymentWhere.partyId = supplierId;
     }
 
     if (search) {
@@ -201,7 +220,7 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
       ];
     }
 
-    const [total, purchases] = await Promise.all([
+    const [total, purchases, payments] = await Promise.all([
       prisma.purchase.count({ where }),
       prisma.purchase.findMany({
         where,
@@ -224,8 +243,39 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
         ],
         skip,
         take: limit
+      }),
+      prisma.payment.findMany({
+        where: paymentWhere,
+        include: {
+          party: { select: { id: true, name: true, mailTo: true } },
+          purchase: { select: { id: true, invoiceNumber: true } }
+        },
+        orderBy: [
+          { paymentDate: 'desc' },
+          { createdAt: 'desc' }
+        ],
+        take: 1000
       })
     ]);
+
+    const formattedPayments = payments.map(pmt => ({
+      id: pmt.id,
+      voucherNo: pmt.voucherNo,
+      amount: Number(pmt.amount),
+      paymentDate: pmt.paymentDate.toISOString(),
+      paymentMode: pmt.paymentMode,
+      referenceNo: pmt.referenceNo,
+      notes: pmt.notes,
+      supplierName: pmt.party?.mailTo || pmt.party?.name || 'Supplier',
+      purchaseId: pmt.purchaseId,
+      purchaseInvoiceNumber: pmt.purchase?.invoiceNumber || null
+    }));
+
+    const totalPaidInPeriod = formattedPayments.reduce((s, p) => s + p.amount, 0);
+    const cashPaidInPeriod = formattedPayments
+      .filter(p => (p.paymentMode || '').toUpperCase() === 'CASH')
+      .reduce((s, p) => s + p.amount, 0);
+    const digitalPaidInPeriod = totalPaidInPeriod - cashPaidInPeriod;
 
     const formatted = purchases.map(p => ({
       id: p.id,
@@ -252,6 +302,13 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({
       purchases: formatted,
+      paymentsMade: formattedPayments,
+      paymentsSummary: {
+        count: formattedPayments.length,
+        totalPaidAmount: Math.round(totalPaidInPeriod * 100) / 100,
+        cashPaid: Math.round(cashPaidInPeriod * 100) / 100,
+        digitalPaid: Math.round(digitalPaidInPeriod * 100) / 100
+      },
       pagination: {
         page,
         limit,

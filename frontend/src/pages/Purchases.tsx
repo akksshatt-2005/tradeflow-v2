@@ -84,6 +84,22 @@ interface PurchaseBill {
   createdAt: string;
 }
 
+interface PurchasePaymentItem {
+  id: string;
+  voucherNo: string;
+  amount: number;
+  paymentDate: string;
+  paymentMode: string;
+  referenceNo?: string | null;
+  notes?: string | null;
+  supplierName: string;
+  purchaseId?: string | null;
+  purchaseInvoiceNumber?: string | null;
+}
+
+type PeriodOption = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL' | 'CUSTOM';
+type PurchaseTab = 'BILLS' | 'PAYMENTS';
+
 interface PurchasesProps {
   initialShowNewPurchase?: boolean;
 }
@@ -91,16 +107,29 @@ interface PurchasesProps {
 export default function Purchases({ initialShowNewPurchase = false }: PurchasesProps = {}) {
   const { activeCompany } = useAuth();
   const [purchases, setPurchases] = useState<PurchaseBill[]>([]);
+  const [paymentsMade, setPaymentsMade] = useState<PurchasePaymentItem[]>([]);
+  const [paymentsSummary, setPaymentsSummary] = useState<{
+    count: number;
+    totalPaidAmount: number;
+    cashPaid: number;
+    digitalPaid: number;
+  }>({ count: 0, totalPaidAmount: 0, cashPaid: 0, digitalPaid: 0 });
   const [loading, setLoading] = useState(true);
+  const [period, setPeriod] = useState<PeriodOption>('TODAY');
+  const [customStartDate, setCustomStartDate] = useState(getLocalDateString());
+  const [customEndDate, setCustomEndDate] = useState(getLocalDateString());
+  const [activeTab, setActiveTab] = useState<PurchaseTab>('BILLS');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAID' | 'PARTIAL' | 'UNPAID'>('ALL');
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [paymentsPage, setPaymentsPage] = useState(1);
   const BILLS_PER_PAGE = 25;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, statusFilter]);
+    setPaymentsPage(1);
+  }, [search, statusFilter, period, customStartDate, customEndDate, activeTab]);
 
   // View / Creation State (Synced with sidebar vs dashboard routing)
   const [showNewPurchase, setShowNewPurchase] = useState(initialShowNewPurchase);
@@ -136,9 +165,38 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
     };
   }, []);
 
+  const getDateRangeForPeriod = (p: PeriodOption, customStart?: string, customEnd?: string) => {
+    const now = new Date();
+    const todayStr = getLocalDateString(now);
+
+    if (p === 'TODAY') {
+      return { startDate: todayStr, endDate: todayStr, label: "Today's Purchase (1 Day)" };
+    }
+    if (p === 'WEEK') {
+      const past7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+      return { startDate: getLocalDateString(past7), endDate: todayStr, label: '1 Week (Last 7 Days)' };
+    }
+    if (p === 'MONTH') {
+      const past30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+      return { startDate: getLocalDateString(past30), endDate: todayStr, label: '1 Month (Last 30 Days)' };
+    }
+    if (p === 'CUSTOM') {
+      return {
+        startDate: customStart || '',
+        endDate: customEnd || '',
+        label: customStart && customEnd ? `Custom (${customStart} to ${customEnd})` : 'Custom Date Range'
+      };
+    }
+    return { startDate: '', endDate: '', label: 'All Records' };
+  };
+
   useEffect(() => {
-    fetchPurchases();
-  }, [activeCompany?.id, statusFilter]);
+    if (period !== 'CUSTOM') {
+      fetchPurchases(period);
+    } else if (customStartDate && customEndDate) {
+      fetchPurchases('CUSTOM', customStartDate, customEndDate);
+    }
+  }, [activeCompany?.id, statusFilter, period, customStartDate, customEndDate]);
 
   // Keyboard Shortcut: Escape to close viewingPurchase or payment modal
   useEffect(() => {
@@ -155,18 +213,39 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showPaymentModal, viewingPurchase]);
 
-  const fetchPurchases = async () => {
+  const fetchPurchases = async (overridePeriod?: PeriodOption, overrideStart?: string, overrideEnd?: string) => {
     if (!activeCompany) return;
     try {
       setLoading(true);
       setError(null);
-      const url = statusFilter === 'ALL'
-        ? '/api/purchases'
-        : `/api/purchases?status=${statusFilter}`;
-      const res = await api.get<{ purchases: PurchaseBill[] }>(url, {
+      const activePeriod = overridePeriod ?? period;
+      const { startDate, endDate } = getDateRangeForPeriod(
+        activePeriod,
+        overrideStart ?? customStartDate,
+        overrideEnd ?? customEndDate
+      );
+      const params = new URLSearchParams({ limit: '1000' });
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (startDate) params.set('startDate', startDate);
+      if (endDate) params.set('endDate', endDate);
+
+      const res = await api.get<{
+        purchases: PurchaseBill[];
+        paymentsMade?: PurchasePaymentItem[];
+        paymentsSummary?: {
+          count: number;
+          totalPaidAmount: number;
+          cashPaid: number;
+          digitalPaid: number;
+        };
+      }>(`/api/purchases?${params.toString()}`, {
         companyId: activeCompany.id
       });
       setPurchases(res.purchases || []);
+      setPaymentsMade(res.paymentsMade || []);
+      setPaymentsSummary(
+        res.paymentsSummary || { count: 0, totalPaidAmount: 0, cashPaid: 0, digitalPaid: 0 }
+      );
     } catch (err: any) {
       setError(err.message || 'Failed to load purchase bills');
     } finally {
@@ -400,33 +479,101 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
       </div>
 
       {/* Metrics Row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px' }}>
         <div className="card" style={{ padding: '14px' }}>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
-            Total Inward Purchases
+            Inward Purchases ({period === 'TODAY' ? 'Today' : period === 'WEEK' ? '7 Days' : period === 'MONTH' ? '30 Days' : period === 'CUSTOM' ? 'Custom' : 'All'})
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: 'var(--text-main)', marginTop: '4px' }}>
             ₹{totalInwardValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+            {activePurchases.length} active bill{activePurchases.length !== 1 ? 's' : ''}
+          </div>
+        </div>
+
+        <div
+          className="card"
+          onClick={() => setActiveTab('PAYMENTS')}
+          style={{ padding: '14px', cursor: 'pointer', borderColor: activeTab === 'PAYMENTS' ? 'var(--brand-teal, #0f766e)' : undefined }}
+          title="Click to view payments made in this period"
+        >
+          <div style={{ fontSize: '11px', color: '#0f766e', fontWeight: 700, textTransform: 'uppercase' }}>
+            Payments Made ({paymentsSummary.count})
+          </div>
+          <div style={{ fontSize: '20px', fontWeight: 700, color: '#0f766e', marginTop: '4px' }}>
+            ₹{paymentsSummary.totalPaidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+            Cash: ₹{paymentsSummary.cashPaid.toLocaleString('en-IN', { maximumFractionDigits: 0 })} • Bank/UPI: ₹{paymentsSummary.digitalPaid.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+          </div>
         </div>
 
         <div className="card" style={{ padding: '14px' }}>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
-            Total Supplier Bills
+            Supplier Bills Count
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#0284c7', marginTop: '4px' }}>
             {purchases.length} bills
           </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+            In selected date range
+          </div>
         </div>
 
         <div className="card" style={{ padding: '14px' }}>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
-            Outstanding Accounts Payable
+            Outstanding Payables
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: totalUnpaidValue > 0 ? '#ef4444' : '#16a34a', marginTop: '4px' }}>
             ₹{totalUnpaidValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+            Unpaid on shown bills
+          </div>
         </div>
+      </div>
+
+      {/* Period Filter Bar (Matches Sales Page) */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '4px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '4px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'TODAY', label: '1 Day Purchase (Today)' },
+            { id: 'WEEK', label: '1 Week' },
+            { id: 'MONTH', label: '1 Month' },
+            { id: 'ALL', label: 'All Records' },
+            { id: 'CUSTOM', label: 'Customized Date' }
+          ].map(p => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setPeriod(p.id as PeriodOption)}
+              className={`btn ${period === p.id ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '12px', padding: '5px 11px' }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {period === 'CUSTOM' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>From:</label>
+            <input
+              type="date"
+              value={customStartDate}
+              onChange={e => setCustomStartDate(e.target.value)}
+              style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--border)', fontSize: '12px' }}
+            />
+            <label style={{ fontSize: '12px', color: 'var(--text-muted)', fontWeight: 600 }}>To:</label>
+            <input
+              type="date"
+              value={customEndDate}
+              onChange={e => setCustomEndDate(e.target.value)}
+              style={{ padding: '5px 8px', borderRadius: '6px', border: '1px solid var(--border)', fontSize: '12px' }}
+            />
+          </div>
+        )}
       </div>
 
       {/* Filter Tabs & Search */}
@@ -441,15 +588,34 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
         flexWrap: 'wrap',
         gap: '12px'
       }}>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          {(['ALL', 'UNPAID', 'PARTIAL', 'PAID'] as const).map(tab => (
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '4px', paddingRight: '10px', borderRight: '1px solid var(--border)' }}>
+            <button
+              type="button"
+              onClick={() => setActiveTab('BILLS')}
+              className={`btn ${activeTab === 'BILLS' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '12px', padding: '6px 12px' }}
+            >
+              Purchase Bills ({filtered.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('PAYMENTS')}
+              className={`btn ${activeTab === 'PAYMENTS' ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '12px', padding: '6px 12px' }}
+            >
+              Payments Made ({paymentsMade.length})
+            </button>
+          </div>
+
+          {activeTab === 'BILLS' && (['ALL', 'UNPAID', 'PARTIAL', 'PAID'] as const).map(tab => (
             <button
               key={tab}
               onClick={() => setStatusFilter(tab)}
               className={`btn ${statusFilter === tab ? 'btn-primary' : 'btn-secondary'}`}
               style={{ fontSize: '12px', padding: '6px 12px' }}
             >
-              {tab === 'ALL' ? `All Bills (${purchases.length})` : tab}
+              {tab === 'ALL' ? `All (${purchases.length})` : tab}
             </button>
           ))}
         </div>
@@ -458,7 +624,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
           <Search size={15} />
           <input
             type="text"
-            placeholder="Search bill number or supplier..."
+            placeholder={activeTab === 'BILLS' ? 'Search bill number or supplier...' : 'Search voucher, bill # or supplier...'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -479,6 +645,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
       )}
 
       {/* Purchases Table */}
+      {activeTab === 'BILLS' && (
       <div style={{
         background: 'var(--surface)',
         borderRadius: '8px',
@@ -644,6 +811,101 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
           itemLabel="purchase bills"
         />
       </div>
+      )}
+
+      {/* Payments Made Log Table */}
+      {activeTab === 'PAYMENTS' && (() => {
+        const s = search.trim().toLowerCase();
+        const filteredPayments = s
+          ? paymentsMade.filter(pmt =>
+              pmt.voucherNo.toLowerCase().includes(s) ||
+              pmt.supplierName.toLowerCase().includes(s) ||
+              (pmt.purchaseInvoiceNumber || '').toLowerCase().includes(s) ||
+              (pmt.referenceNo || '').toLowerCase().includes(s)
+            )
+          : paymentsMade;
+        const pagedPayments = filteredPayments.slice((paymentsPage - 1) * BILLS_PER_PAGE, paymentsPage * BILLS_PER_PAGE);
+
+        return (
+          <div style={{
+            background: 'var(--surface)',
+            borderRadius: '8px',
+            border: '1px solid var(--border)',
+            overflowX: 'auto'
+          }}>
+            <table style={{ width: '100%', minWidth: '800px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ background: '#f8fafc', borderBottom: '1px solid var(--border)', color: 'var(--text-muted)' }}>
+                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>VOUCHER #</th>
+                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>PAYMENT DATE</th>
+                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>SUPPLIER</th>
+                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>BILL #</th>
+                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>MODE</th>
+                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>REFERENCE / NOTES</th>
+                  <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'right' }}>AMOUNT PAID (₹)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      Loading supplier payments...
+                    </td>
+                  </tr>
+                ) : pagedPayments.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                      No supplier payments recorded in this date range.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedPayments.map(pmt => (
+                    <tr key={pmt.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontWeight: 700, color: '#0f766e' }}>
+                        {pmt.voucherNo}
+                      </td>
+                      <td style={{ padding: '10px 16px', color: 'var(--text-muted)' }}>
+                        {new Date(pmt.paymentDate).toLocaleDateString('en-IN')}
+                      </td>
+                      <td style={{ padding: '10px 16px', fontWeight: 600, color: 'var(--text-main)' }}>
+                        {pmt.supplierName}
+                      </td>
+                      <td style={{ padding: '10px 16px', fontFamily: 'monospace', color: '#475569' }}>
+                        {pmt.purchaseInvoiceNumber || 'On Account'}
+                      </td>
+                      <td style={{ padding: '10px 16px' }}>
+                        <span style={{
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          background: pmt.paymentMode === 'CASH' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(59, 130, 246, 0.12)',
+                          color: pmt.paymentMode === 'CASH' ? '#047857' : '#1d4ed8'
+                        }}>
+                          {pmt.paymentMode}
+                        </span>
+                      </td>
+                      <td style={{ padding: '10px 16px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                        {pmt.referenceNo || pmt.notes || '—'}
+                      </td>
+                      <td style={{ padding: '10px 16px', textAlign: 'right', fontWeight: 700, color: '#0f766e' }}>
+                        ₹{pmt.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+            <PaginationBar
+              currentPage={paymentsPage}
+              totalItems={filteredPayments.length}
+              pageSize={BILLS_PER_PAGE}
+              onPageChange={setPaymentsPage}
+              itemLabel="payments"
+            />
+          </div>
+        );
+      })()}
 
       {/* Modal: View Purchase Bill Details */}
       {viewingPurchase && (
