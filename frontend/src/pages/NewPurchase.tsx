@@ -428,8 +428,8 @@ export default function NewPurchase({
           if (pur.items && Array.isArray(pur.items) && pur.items.length > 0) {
             const mappedRows: PurchaseRow[] = pur.items.map((pi: any, idx: number) => {
               const expDate = new Date(pi.expiryDate);
-              const mm = isNaN(expDate.getTime()) ? '12' : String(expDate.getMonth() + 1).padStart(2, '0');
-              const yyyy = isNaN(expDate.getTime()) ? String(new Date().getFullYear() + 2).slice(-2) : String(expDate.getFullYear()).slice(-2);
+              const mm = isNaN(expDate.getTime()) ? '12' : String(expDate.getUTCMonth() + 1).padStart(2, '0');
+              const yyyy = isNaN(expDate.getTime()) ? String(new Date().getFullYear() + 2).slice(-2) : String(expDate.getUTCFullYear()).slice(-2);
 
               const itemFactor = pi.conversionFactor || pi.item?.conversionFactor || 10;
               const packStr = pi.pack || (itemFactor > 1 ? `1*${itemFactor}` : '1*10');

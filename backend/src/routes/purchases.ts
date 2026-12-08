@@ -127,7 +127,7 @@ export function safeParseExpiryDate(rawExpiry: any): Date {
     if (y < 100) y += 2000;
     m = Math.max(1, Math.min(12, m));
     const lastDay = new Date(y, m, 0).getDate();
-    return new Date(y, m - 1, lastDay, 23, 59, 59, 999);
+    return new Date(Date.UTC(y, m - 1, lastDay, 12, 0, 0, 0));
   }
 
   // Format YYYY-MM-DD or YYYY-MM
@@ -148,7 +148,7 @@ export function safeParseExpiryDate(rawExpiry: any): Date {
     m = Math.max(1, Math.min(12, m));
     const lastDay = new Date(y, m, 0).getDate();
     const day = d > 0 ? Math.min(d, lastDay) : lastDay;
-    return new Date(y, m - 1, day, 23, 59, 59, 999);
+    return new Date(Date.UTC(y, m - 1, day, 12, 0, 0, 0));
   }
 
   // Fallback to standard Date parse
