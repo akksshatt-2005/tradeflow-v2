@@ -431,8 +431,9 @@ export default function NewPurchase({
               const mm = isNaN(expDate.getTime()) ? '12' : String(expDate.getMonth() + 1).padStart(2, '0');
               const yyyy = isNaN(expDate.getTime()) ? String(new Date().getFullYear() + 2).slice(-2) : String(expDate.getFullYear()).slice(-2);
 
-              const packStr = pi.pack || (pi.item?.conversionFactor > 1 ? `1*${pi.item.conversionFactor}` : '1*10');
-              const factor = pi.pack ? parseRowPackFactor(packStr) : (pi.conversionFactor || pi.item?.conversionFactor || parseRowPackFactor(packStr));
+              const itemFactor = pi.conversionFactor || pi.item?.conversionFactor || 10;
+              const packStr = pi.pack || (itemFactor > 1 ? `1*${itemFactor}` : '1*10');
+              const factor = pi.pack ? parseRowPackFactor(packStr) : itemFactor;
               let formattedQty = String(pi.quantity || 1);
               let formattedFree = String(pi.freeQuantity || 0);
 

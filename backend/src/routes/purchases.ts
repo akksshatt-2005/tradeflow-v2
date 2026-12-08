@@ -1269,7 +1269,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
         creator: { select: { username: true } },
         items: {
           include: {
-            item: { select: { id: true, name: true, sku: true, unit: true, conversionFactor: true, genericName: true, manufacturer: true } }
+            item: { select: { id: true, name: true, sku: true, unit: true, hsnCode: true, conversionFactor: true, genericName: true, manufacturer: true } },
+            batch: { select: { id: true, conversionFactor: true } }
           }
         },
         payments: {
@@ -1309,12 +1310,15 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
         createdByUser: purchase.creator.username,
         items: purchase.items.map(i => ({
           id: i.id,
+          itemId: i.itemId,
           medicineName: i.item.name,
           genericName: i.item.genericName,
           manufacturer: i.item.manufacturer,
           sku: i.item.sku,
+          hsnCode: i.item.hsnCode,
           unit: i.item.unit,
-          conversionFactor: i.item.conversionFactor,
+          pack: i.pack,
+          conversionFactor: i.batch?.conversionFactor ?? i.item.conversionFactor,
           batchNumber: i.batchNumber,
           expiryDate: i.expiryDate.toISOString(),
           quantity: i.quantity,
