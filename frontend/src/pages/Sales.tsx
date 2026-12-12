@@ -740,7 +740,6 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             fetchSalesData();
           }}
           onInvoiceCreated={() => {
-            setEditingInvoiceId(null);
             fetchSalesData();
           }}
         />

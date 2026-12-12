@@ -222,6 +222,14 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       .slice(0, 40);
   }, [items, medicineSearch]);
 
+  // Stable ref to always invoke latest handleSaveInvoice from keyboard shortcuts (F2 / Ctrl+Enter)
+  const handleSaveInvoiceRef = useRef<() => void>(() => {});
+  // Track whether items were modified during an Edit so old untouched bills keep their saved discount,
+  // while item edits still trigger the > ₹500 10% auto-discount rule cleanly.
+  const hasEditedItemsRef = useRef(false);
+  const submittingRef = useRef(false);
+  submittingRef.current = submitting;
+
   // Stable idempotency key for the current bill (rotated after each successful save)
   // Using a ref so the same key is reused across all retry attempts for one bill action.
   const posIdempotencyKeyRef = useRef<string>(`pos-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`);
@@ -302,9 +310,36 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
         const inv = editRes.invoice;
         if (inv) {
+          hasEditedItemsRef.current = false;
+          setManualDiscountOverride(false);
           setNextInvoiceNo(inv.invoiceNumber);
           setInvoiceDate(inv.invoiceDate ? getLocalDateString(new Date(inv.invoiceDate)) : getLocalDateString());
-          setCustomerName(inv.customerName || 'Cash Customer');
+
+          const linkedPartyId = inv.partyId || inv.party?.id;
+          const foundParty = linkedPartyId && partiesRes.parties
+            ? partiesRes.parties.find((p: CustomerParty) => p.id === linkedPartyId)
+            : (inv.party || null);
+
+          const isCashParty = !foundParty || Boolean(foundParty.isCash);
+          if (foundParty) {
+            setSelectedCustomer(foundParty);
+          } else {
+            const cashParty = partiesRes.parties?.find((p: CustomerParty) => p.isCash) || null;
+            setSelectedCustomer(cashParty);
+          }
+
+          if (isCashParty) {
+            // Keep Account / Party as "Cash Customer", put walk-in patient name in Customer Name
+            setCustomerName(foundParty?.name || 'Cash Customer');
+            setPatientName(
+              inv.patientName ||
+              (inv.customerName && inv.customerName !== 'Cash Customer' ? inv.customerName : '')
+            );
+          } else {
+            setCustomerName(foundParty.name || inv.customerName || 'Cash Customer');
+            setPatientName(inv.patientName || '');
+          }
+
           setCustomerPhone(inv.customerPhone || '');
           setPatientAddress(inv.patientAddress || inv.customerAddress || '');
           setCustomerGstin(inv.customerGstin || '');
@@ -314,17 +349,16 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           }
           setDoctorName(inv.doctorName || '');
           setDoctorRegNo(inv.doctorRegNo || '');
-          setPatientName(inv.patientName || '');
           setPaymentMode((inv.paymentMode as any) || 'CASH');
           setBillDiscountPct(Number(inv.billDiscountPct) || 0);
-          setPaidAmount(String(inv.paidAmount ?? ''));
+          // If paid matched grandTotal exactly (normal full payment), keep paidAmount synced as ''
+          // so adding a 10% discount or editing items auto-updates PAID to the new total.
+          const isExactFullPaid =
+            (inv.paymentMode || 'CASH') !== 'CREDIT' &&
+            Math.abs(Number(inv.paidAmount || 0) - Number(inv.grandTotal || 0)) < 0.01;
+          setPaidAmount(isExactFullPaid ? '' : String(inv.paidAmount ?? ''));
           setNotes(inv.notes || '');
           setIsGstBill(Number(inv.totalTax || 0) > 0 || Boolean(inv.customerGstin));
-
-          if (inv.partyId && partiesRes.parties) {
-            const found = partiesRes.parties.find((p: CustomerParty) => p.id === inv.partyId);
-            if (found) setSelectedCustomer(found);
-          }
 
           if (inv.items && Array.isArray(inv.items)) {
             const mappedItems: SaleLineItem[] = inv.items.map((i: any) => {
@@ -333,7 +367,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
               const strips = i.strips || 0;
               const loose = i.looseQty || 0;
-              const factor = matchedItem?.conversionFactor || 1;
+              const factor = matchedBatch?.conversionFactor || matchedItem?.conversionFactor || 1;
               const unitPrice = Number(i.unitPrice || 0);
               const discPct = Number(i.discountPercent || 0);
               const gstRate = Number(i.gstRate || 0);
@@ -491,6 +525,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       totalAmount: lineTotal
     };
 
+    hasEditedItemsRef.current = true;
     const newIdx = invoiceItems.length;
     setInvoiceItems([...invoiceItems, newItem]);
     setActiveRowIndex(newIdx);
@@ -508,6 +543,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
   // Update specific field in item row
   const updateLineItem = (index: number, updates: Partial<SaleLineItem>) => {
+    hasEditedItemsRef.current = true;
     setInvoiceItems(prev => {
       const updated = [...prev];
       const item = { ...updated[index], ...updates };
@@ -544,6 +580,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   };
 
   const removeLineItem = (index: number) => {
+    hasEditedItemsRef.current = true;
     setInvoiceItems(prev => prev.filter((_, i) => i !== index));
     if (activeRowIndex >= invoiceItems.length - 1) {
       setActiveRowIndex(Math.max(0, invoiceItems.length - 2));
@@ -559,34 +596,20 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   }, 0);
   const grossTaxable = Math.max(0, valueOfGoods - totalItemDiscount);
 
-  // Automatic 10% Scheme on all bills exceeding ₹500 — Neuro Harmony Clinic policy
-  // (Previously scoped to Priyadarshi only; now applies to ALL customers)
-  const autoDiscountEligible = grossTaxable > 500;
-
-  // Keep isPriyadarshiParty for backward-compat with any other references, but it no longer gates the discount
-  const isPriyadarshiParty = Boolean(
-    (customerName && customerName.trim().toUpperCase().includes('PRIYADARSHI')) ||
-    (selectedCustomer?.name && selectedCustomer.name.trim().toUpperCase().includes('PRIYADARSHI'))
-  );
-
-  // When switching away to Cash or any party, only reset if not already auto-eligible
-  useEffect(() => {
-    if (!editingInvoiceId && !manualDiscountOverride) {
-      if (!autoDiscountEligible) {
-        setBillDiscountPct(0);
-      }
-    }
-  }, [customerName, selectedCustomer?.id, editingInvoiceId]);
+  // Auto-apply 10% when grossTaxable > 500 on new bills OR once items are modified during an edit.
+  // Round grossTaxable to paise so float noise (e.g. 500.0000001) doesn't flicker.
+  const roundedGrossTaxable = Math.round(grossTaxable * 100) / 100;
+  const autoDiscountEligible = roundedGrossTaxable > 500;
 
   useEffect(() => {
-    if (!manualDiscountOverride && !editingInvoiceId) {
+    if (!manualDiscountOverride && (!editingInvoiceId || hasEditedItemsRef.current)) {
       if (autoDiscountEligible) {
         setBillDiscountPct(10);
       } else {
         setBillDiscountPct(0);
       }
     }
-  }, [grossTaxable, manualDiscountOverride, editingInvoiceId, autoDiscountEligible]);
+  }, [roundedGrossTaxable, manualDiscountOverride, editingInvoiceId, autoDiscountEligible]);
 
   const billDiscountAmt = Math.round(((grossTaxable * Math.max(0, Math.min(100, billDiscountPct))) / 100) * 100) / 100;
   const netTaxable = Math.round(Math.max(0, grossTaxable - billDiscountAmt) * 100) / 100;
@@ -614,6 +637,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   const balanceDue = Math.max(0, grandTotal - numericPaid);
 
   // Keyboard Navigation: F1 (Doctor), F2 (Patient/Complete), F3 (Search), Alt+S (Sales)
+  // Always invokes handleSaveInvoiceRef.current so billDiscountPct / patientName / paidAmount are NEVER stale.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F1') {
@@ -621,8 +645,8 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
         doctorInputRef.current?.focus();
       } else if (e.key === 'F2') {
         e.preventDefault();
-        if (invoiceItems.length > 0 && !submitting) {
-          handleSaveInvoice();
+        if (invoiceItems.length > 0 && !submittingRef.current) {
+          handleSaveInvoiceRef.current();
         } else {
           patientInputRef.current?.focus();
         }
@@ -631,8 +655,8 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
         medicineInputRef.current?.focus();
       } else if (e.ctrlKey && e.key === 'Enter') {
         e.preventDefault();
-        if (invoiceItems.length > 0 && !submitting) {
-          handleSaveInvoice();
+        if (invoiceItems.length > 0 && !submittingRef.current) {
+          handleSaveInvoiceRef.current();
         }
       } else if (e.altKey && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
@@ -641,7 +665,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [invoiceItems, paymentMode, paidAmount, customerName, submitting, onBack]);
+  }, [invoiceItems.length, onBack]);
 
   const handleSaveInvoice = async () => {
     if (!activeCompany) return;
@@ -772,6 +796,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       setSubmitting(false);
     }
   };
+  handleSaveInvoiceRef.current = handleSaveInvoice;
 
   const formatDateLabel = (d?: string | null) => {
     if (!d) return '—';
@@ -964,6 +989,35 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                   setShowCustomerDropdown(true);
                 }}
                 onFocus={() => setShowCustomerDropdown(true)}
+                onBlur={() => {
+                  setTimeout(() => {
+                    setShowCustomerDropdown(false);
+                    const typed = (patientInputRef.current?.value || '').trim();
+                    if (!typed || typed === 'Cash Customer') {
+                      const cashParty = (customers || []).find(c => c.isCash) || null;
+                      if (!selectedCustomer || selectedCustomer.isCash) {
+                        setSelectedCustomer(cashParty);
+                        setCustomerName(cashParty?.name || 'Cash Customer');
+                      }
+                      return;
+                    }
+                    // If typed text doesn't belong to a selected non-cash ledger party, treat it as walk-in patient name
+                    if (!selectedCustomer || selectedCustomer.isCash) {
+                      const matched = (customers || []).find(
+                        c => !c.isCash && c.name.trim().toLowerCase() === typed.toLowerCase()
+                      );
+                      if (matched) {
+                        setSelectedCustomer(matched);
+                        setCustomerName(matched.name);
+                      } else {
+                        const cashParty = (customers || []).find(c => c.isCash) || null;
+                        setSelectedCustomer(cashParty);
+                        setCustomerName(cashParty?.name || 'Cash Customer');
+                        setPatientName(prev => (prev.trim() ? prev : typed));
+                      }
+                    }
+                  }, 180);
+                }}
                 style={{
                   width: '100%',
                   padding: '0.55rem 2rem 0.55rem 0.75rem',
@@ -1037,6 +1091,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             {/* Account / Ledger Master Dropdown */}
             {showCustomerDropdown && (
               <div
+                onMouseDown={e => e.preventDefault()}
                 style={{
                   position: 'absolute',
                   top: '100%',
@@ -1070,8 +1125,9 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 {/* Cash Option Always Available at Top */}
                 <div
                   onClick={() => {
-                    setSelectedCustomer(null);
-                    setCustomerName('Cash Customer');
+                    const cashParty = (customers || []).find(c => c.isCash) || null;
+                    setSelectedCustomer(cashParty);
+                    setCustomerName(cashParty?.name || 'Cash Customer');
                     setCustomerGstin('');
                     setBuyerDlNo('');
                     setShowCustomerDropdown(false);
@@ -1909,7 +1965,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                   onClick={() => {
                     setPaymentMode(mode);
                     if (mode === 'CREDIT') setPaidAmount('0');
-                    else setPaidAmount(String(grandTotal));
+                    else setPaidAmount('');
                   }}
                   style={{
                     padding: '0.3rem 0.6rem',

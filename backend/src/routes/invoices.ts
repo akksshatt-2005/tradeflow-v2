@@ -345,6 +345,7 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
     res.status(200).json({
       invoice: {
         id: invoice.id,
+        partyId: invoice.partyId,
         invoiceNumber: invoice.invoiceNumber,
         invoiceDate: invoice.invoiceDate.toISOString(),
         dueDate: invoice.dueDate ? invoice.dueDate.toISOString() : null,
