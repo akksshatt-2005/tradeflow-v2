@@ -2,7 +2,13 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import prisma from '../prisma.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'tradeflow-secret-access-token-key-2026';
+// Read after server.ts loads dotenv, including when imported through a route.
+const developmentSecret = crypto.randomBytes(32).toString('hex');
+function accessTokenSecret() {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET is required in production');
+  return developmentSecret;
+}
 const ACCESS_TOKEN_EXPIRY = '15m'; // Rule B2: Access JWT valid 15 minutes
 const REFRESH_TOKEN_DAYS = 7;
 
@@ -13,11 +19,11 @@ export interface TokenPayload {
 }
 
 export function generateAccessToken(payload: TokenPayload): string {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: ACCESS_TOKEN_EXPIRY });
+  return jwt.sign(payload, accessTokenSecret(), { expiresIn: ACCESS_TOKEN_EXPIRY });
 }
 
 export function verifyAccessToken(token: string): TokenPayload {
-  return jwt.verify(token, JWT_SECRET) as TokenPayload;
+  return jwt.verify(token, accessTokenSecret()) as TokenPayload;
 }
 
 export function hashToken(rawToken: string): string {

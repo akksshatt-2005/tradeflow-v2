@@ -112,18 +112,9 @@ export async function recordFailedLogin(username: string, ipAddress: string): Pr
  */
 export async function resetLoginRateLimit(username: string, ipAddress: string): Promise<void> {
   const normalizedUsername = username.trim().toLowerCase();
-  try {
-    await prisma.loginAttempt.delete({
-      where: {
-        username_ipAddress: {
-          username: normalizedUsername,
-          ipAddress
-        }
-      }
-    });
-  } catch (_) {
-    // Record might not exist if first login succeeded
-  }
+  await prisma.loginAttempt.deleteMany({
+    where: { username: normalizedUsername, ipAddress }
+  });
 }
 
 /**

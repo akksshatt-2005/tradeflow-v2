@@ -1,14 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth, Company } from '../context/AuthContext';
 import { api } from '../api/client';
-import Medicines from './Medicines';
-import Batches from './Batches';
-import Parties from './Parties';
-import Purchases from './Purchases';
-import Sales from './Sales';
-import CreditNotes from './CreditNotes';
-import Settlements from './Settlements';
-import GstReports from './GstReports';
 import MultiPatientReturnModal from '../components/MultiPatientReturnModal';
 import LicenseModal, { LicenseInfo } from '../components/LicenseModal';
 import {
@@ -50,6 +42,15 @@ import {
   Image as ImageIcon
 } from 'lucide-react';
 import { CompanySettingsModal } from '../components/CompanySettingsModal';
+
+const Medicines = React.lazy(() => import('./Medicines'));
+const Batches = React.lazy(() => import('./Batches'));
+const Parties = React.lazy(() => import('./Parties'));
+const Purchases = React.lazy(() => import('./Purchases'));
+const Sales = React.lazy(() => import('./Sales'));
+const CreditNotes = React.lazy(() => import('./CreditNotes'));
+const Settlements = React.lazy(() => import('./Settlements'));
+const GstReports = React.lazy(() => import('./GstReports'));
 
 interface InventorySummary {
   totalMedicines: number;
@@ -1321,14 +1322,16 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
             </div>
           )}
 
-          {activeTab === 'sales' && <Sales initialShowPOS={salesInitialPOS} />}
-          {activeTab === 'purchases' && <Purchases initialShowNewPurchase={purchaseInitialNew} />}
-          {activeTab === 'medicines' && <Medicines />}
-          {activeTab === 'batches' && <Batches />}
-          {activeTab === 'parties' && <Parties />}
-          {activeTab === 'credit-notes' && <CreditNotes />}
-          {activeTab === 'settlements' && <Settlements />}
-          {activeTab === 'gst-reports' && <GstReports />}
+          <React.Suspense fallback={<div role="status">Loading section…</div>}>
+            {activeTab === 'sales' && <Sales initialShowPOS={salesInitialPOS} />}
+            {activeTab === 'purchases' && <Purchases initialShowNewPurchase={purchaseInitialNew} />}
+            {activeTab === 'medicines' && <Medicines />}
+            {activeTab === 'batches' && <Batches />}
+            {activeTab === 'parties' && <Parties />}
+            {activeTab === 'credit-notes' && <CreditNotes />}
+            {activeTab === 'settlements' && <Settlements />}
+            {activeTab === 'gst-reports' && <GstReports />}
+          </React.Suspense>
         </main>
       </div>
 

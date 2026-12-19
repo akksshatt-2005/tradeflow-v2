@@ -1,16 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
-import {
-  Layers,
-  AlertTriangle,
-  CheckCircle2,
-  XCircle,
-  Calendar,
-  Filter,
-  Search,
-  IndianRupee
-} from 'lucide-react';
+import { PaginationBar } from '../components/PaginationBar';
+import { AlertTriangle, XCircle, Search } from 'lucide-react';
+
+const pageSize = 25;
+const labels = { all: 'All alerts', urgent: 'Next 30 days', near_expiry: 'Next 90 days', expired: 'Expired' };
 
 interface ExpiringBatch {
   batchId: string;
@@ -33,41 +28,45 @@ export default function Batches() {
   const { activeCompany } = useAuth();
   const [batches, setBatches] = useState<ExpiringBatch[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filterType, setFilterType] = useState<'all' | 'near_expiry' | 'expired'>('all');
+  const [filterType, setFilterType] = useState<keyof typeof labels>('all');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const companyId = activeCompany?.id;
 
   useEffect(() => {
-    fetchExpiringBatches();
-  }, [activeCompany?.id]);
+    if (!companyId) return;
+    let cancelled = false;
+    setLoading(true);
+    setPage(1);
+    setError(null);
+    setBatches([]);
+    api.get<{ expiringBatches: ExpiringBatch[] }>('/api/inventory/expiring', { companyId })
+      .then(res => {
+        if (!Array.isArray(res.expiringBatches)) throw new Error('Invalid expiry report');
+        if (!cancelled) setBatches(res.expiringBatches);
+      })
+      .catch(err => {
+        if (!cancelled) setError(err.message || 'Failed to load batch alerts');
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [companyId, revision]);
 
-  const fetchExpiringBatches = async () => {
-    if (!activeCompany) return;
-    try {
-      setLoading(true);
-      setError(null);
-      const res = await api.get<{ expiringBatches: ExpiringBatch[] }>('/api/inventory/expiring', {
-        companyId: activeCompany.id
-      });
-      setBatches(res.expiringBatches || []);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load batch alerts');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const filtered = batches.filter(b => {
-    const matchesSearch = b.medicineName.toLowerCase().includes(search.toLowerCase()) ||
-      b.batchNumber.toLowerCase().includes(search.toLowerCase()) ||
-      b.sku.toLowerCase().includes(search.toLowerCase());
-
-    if (!matchesSearch) return false;
-
-    if (filterType === 'expired') return b.isExpired;
-    if (filterType === 'near_expiry') return !b.isExpired && b.daysRemaining <= 90;
-    return true;
-  });
+  const groups = React.useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const all = batches.filter(b => !query ||
+      [b.medicineName, b.genericName, b.batchNumber, b.sku].some(v => v?.toLowerCase().includes(query)));
+    const upcoming = all.filter(b => !b.isExpired && b.daysRemaining <= 90);
+    return {
+      all,
+      urgent: upcoming.filter(b => b.daysRemaining <= 30),
+      near_expiry: upcoming,
+      expired: all.filter(b => b.isExpired)
+    };
+  }, [batches, search]);
+  const filtered = groups[filterType];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -77,7 +76,7 @@ export default function Batches() {
           Batch Inventory & Expiry Tracker
         </h2>
         <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: '4px 0 0 0' }}>
-          Real-time tracking of medicine batches, near-expiry alerts (within 90 days), and expired stock protection.
+          In-stock batches that have expired or will expire within 90 days.
         </p>
       </div>
 
@@ -93,43 +92,34 @@ export default function Batches() {
         flexWrap: 'wrap',
         gap: '12px'
       }}>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            onClick={() => setFilterType('all')}
-            className={`btn ${filterType === 'all' ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ fontSize: '12px', padding: '6px 12px' }}
-          >
-            All Alert Batches ({batches.length})
-          </button>
-          <button
-            onClick={() => setFilterType('near_expiry')}
-            className={`btn ${filterType === 'near_expiry' ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ fontSize: '12px', padding: '6px 12px' }}
-          >
-            Near Expiry &lt;90 Days ({batches.filter(b => !b.isExpired && b.daysRemaining <= 90).length})
-          </button>
-          <button
-            onClick={() => setFilterType('expired')}
-            className={`btn ${filterType === 'expired' ? 'btn-primary' : 'btn-secondary'}`}
-            style={{ fontSize: '12px', padding: '6px 12px', color: filterType === 'expired' ? '#fff' : 'var(--status-danger)' }}
-          >
-            Expired ({batches.filter(b => b.isExpired).length})
-          </button>
+        <div role="group" aria-label="Expiry window" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {(Object.keys(labels) as Array<keyof typeof labels>).map(key => (
+            <button
+              key={key}
+              aria-pressed={filterType === key}
+              onClick={() => { setFilterType(key); setPage(1); }}
+              className={`btn ${filterType === key ? 'btn-primary' : 'btn-secondary'}`}
+              style={{ fontSize: '12px', padding: '6px 12px' }}
+            >
+              {labels[key]} {!loading && !error && `(${groups[key].length})`}
+            </button>
+          ))}
         </div>
 
         <div className="search-box" style={{ maxWidth: '340px', minWidth: '240px' }}>
           <Search size={15} />
           <input
-            type="text"
-            placeholder="Search batch or medicine..."
+            type="search"
+            aria-label="Search medicine, generic name, batch or SKU"
+            placeholder="Medicine, generic, batch or SKU"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           />
         </div>
       </div>
 
       {error && (
-        <div style={{
+        <div role="alert" style={{
           background: '#fef2f2',
           border: '1px solid #fecaca',
           color: '#b91c1c',
@@ -137,7 +127,7 @@ export default function Batches() {
           borderRadius: '6px',
           fontSize: '13px'
         }}>
-          {error}
+          {error} <button className="btn btn-secondary" onClick={() => setRevision(n => n + 1)}>Retry</button>
         </div>
       )}
 
@@ -146,7 +136,7 @@ export default function Batches() {
         background: 'var(--surface)',
         borderRadius: '8px',
         border: '1px solid var(--border)',
-        overflow: 'hidden'
+        overflowX: 'auto'
       }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
           <thead>
@@ -166,15 +156,21 @@ export default function Batches() {
                   Loading batch inventories...
                 </td>
               </tr>
-            ) : filtered.length === 0 ? (
+            ) : error ? null : filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-                  <CheckCircle2 size={36} style={{ color: '#10b981', marginBottom: '8px' }} />
-                  <div>No near-expiry or expired batches found! All stock is healthy.</div>
+                  {batches.length === 0 ? 'No expiry alerts for in-stock batches.' : (
+                    <>
+                      No batches match these filters.{' '}
+                      <button className="btn btn-secondary" onClick={() => {
+                        setSearch(''); setFilterType('all'); setPage(1);
+                      }}>Clear filters</button>
+                    </>
+                  )}
                 </td>
               </tr>
             ) : (
-              filtered.map((b) => {
+              filtered.slice((page - 1) * pageSize, page * pageSize).map((b) => {
                 const exp = new Date(b.expiryDate);
                 const factor = b.conversionFactor && b.conversionFactor > 0 ? b.conversionFactor : 1;
                 const stockVal = Math.round(((b.currentStock / factor) * b.ptr) * 100) / 100;
@@ -257,6 +253,8 @@ export default function Batches() {
             )}
           </tbody>
         </table>
+        <PaginationBar currentPage={page} pageSize={pageSize} totalItems={filtered.length}
+          onPageChange={setPage} itemLabel="batches" />
       </div>
     </div>
   );

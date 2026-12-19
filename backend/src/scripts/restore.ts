@@ -1,3 +1,4 @@
+import { APP_TABLES, truncateTables } from './backupTables.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -5,16 +6,6 @@ import prisma from '../prisma.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const APP_TABLES = [
-  'heartbeat',
-  'idempotency_keys',
-  'users',
-  'companies',
-  'user_companies',
-  'refresh_tokens',
-  'login_attempts'
-];
 
 export async function runRestore(backupFilePath: string | null = null) {
   const backupsDir = path.resolve(__dirname, '../../../backups');
@@ -41,44 +32,34 @@ export async function runRestore(backupFilePath: string | null = null) {
 
   try {
     const jsonPartner = selectedFile.replace(/\.sql$/, '.json');
-    if (fs.existsSync(jsonPartner)) {
-      const jsonContent = JSON.parse(fs.readFileSync(jsonPartner, 'utf8'));
+    if (!fs.existsSync(jsonPartner)) {
+      throw new Error('Restore needs the matching JSON backup. Use psql for standalone SQL dumps.');
+    }
+    const { data, meta } = JSON.parse(fs.readFileSync(jsonPartner, 'utf8'));
+    for (const table of APP_TABLES) {
+      if (!Array.isArray(data?.[table]) || data[table].length !== meta?.tables?.[table]) {
+        throw new Error(`Incomplete backup for ${table}. No changes made.`);
+      }
+    }
 
+    const restoredSummary: Record<string, number> = {};
+    await prisma.$transaction(async tx => {
+      await tx.$executeRawUnsafe(truncateTables);
       for (const table of APP_TABLES) {
-        const rows: any[] = jsonContent.data[table] || [];
-        if (rows.length === 0) continue;
-
-        console.log(`📥 Restoring table: ${table} (${rows.length} rows)...`);
-        await prisma.$executeRawUnsafe(`TRUNCATE TABLE "${table}" CASCADE;`);
-
-        const columns = Object.keys(rows[0]);
-        for (const row of rows) {
-          const values = columns.map(c => row[c]);
-          const placeholders = columns.map((_, i) => `$${i + 1}`).join(', ');
-          const colNames = columns.map(c => `"${c}"`).join(', ');
-          await prisma.$executeRawUnsafe(
-            `INSERT INTO "${table}" (${colNames}) VALUES (${placeholders})`,
-            ...values
+        const rows = data[table];
+        if (rows.length) {
+          await tx.$executeRawUnsafe(
+            `INSERT INTO "${table}" SELECT * FROM json_populate_recordset(NULL::"${table}", $1::json)`,
+            JSON.stringify(rows)
           );
         }
+        const [result] = await tx.$queryRawUnsafe<{ count: number }[]>(
+          `SELECT COUNT(*)::int AS count FROM "${table}"`
+        );
+        if (result.count !== rows.length) throw new Error(`Restore count mismatch for ${table}`);
+        restoredSummary[table] = result.count;
       }
-    } else if (selectedFile.endsWith('.sql')) {
-      const sqlContent = fs.readFileSync(selectedFile, 'utf8');
-      console.log('⚡ Executing SQL restore dump...');
-      await prisma.$executeRawUnsafe(sqlContent);
-    }
-
-    // Verify row counts after restore
-    console.log('\n📊 Verifying Restored Database Table Row Counts:');
-    const restoredSummary: Record<string, number | string> = {};
-    for (const table of APP_TABLES) {
-      try {
-        const countRes: any[] = await prisma.$queryRawUnsafe(`SELECT COUNT(*)::int as count FROM "${table}"`);
-        restoredSummary[table] = countRes[0]?.count ?? 0;
-      } catch (e: any) {
-        restoredSummary[table] = 'Table Missing';
-      }
-    }
+    }, { timeout: 120_000 });
     console.table(restoredSummary);
 
     console.log(`\n======================================================`);

@@ -1,6 +1,6 @@
 # Trade Flow v2 — Deployment & Operations Guide (Phase 0: Foundation)
 
-This document provides step-by-step instructions for deploying and running **Trade Flow v2** on **Render**, **Supabase (PostgreSQL)**, and **Vercel** with zero-downtime, database-backed authentication, Prisma migrations, and free-tier optimization.
+This document provides step-by-step instructions for deploying and running **Trade Flow v2** on **Render**, **Neon (PostgreSQL)**, and **Vercel** with zero-downtime, database-backed authentication, Prisma migrations, and free-tier optimization.
 
 ---
 
@@ -9,29 +9,18 @@ This document provides step-by-step instructions for deploying and running **Tra
 | Service | Tier | Region (Rule A2 & F7) | Purpose | Operational Rule |
 | :--- | :--- | :--- | :--- | :--- |
 | **Render** | Free (Dev/Test) / Starter (Prod) | **Singapore** (`singapore`) | Node.js Express + TypeScript API | Free sleeps after 15m idle; pre-warmed on load + cron-job during shop hours |
-| **Supabase** | Free (Dev/Test) / Pro (Prod) | **Singapore** (`ap-southeast-1`) or **Mumbai** (`ap-south-1`) | PostgreSQL Database | Pooled (`DATABASE_URL`, `pgbouncer=true`) + Direct (`DIRECT_URL`) |
+| **Neon** | Project plan | Near Render | PostgreSQL | Pooled runtime and direct migrations |
 | **Vercel** | Hobby (Dev/Test) / Pro (Prod) | Global Edge | React + Vite + TypeScript Frontend | Pure static build; direct single-hop `VITE_API_URL` |
 
 ---
 
-## 1. Database Creation (Supabase PostgreSQL)
+## 1. Neon PostgreSQL
 
-1. Open **[Supabase Dashboard](https://supabase.com)** and log in.
-2. Click **New Project**:
-   - **Name:** `tradeflow-v2-db`
-   - **Database Password:** *(Save this password securely)*
-   - **Region:** `Singapore (ap-southeast-1)` or `Mumbai (ap-south-1)` *(Cannot be changed later)*
-   - **Plan:** Free
-3. Wait for the database to provision.
-4. Go to **Project Settings** -> **Database** -> **Connection string**:
-   - **Pooled connection string (for `DATABASE_URL`):**
-     - Mode: **Transaction** (Port `6543`)
-     - Format: `postgresql://postgres.[PROJECT_REF]:[PASSWORD]@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true`
-   - **Direct connection string (for `DIRECT_URL`):**
-     - Mode: **Session** (Port `5432`)
-     - Format: `postgresql://postgres.[PROJECT_REF]:[PASSWORD]@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
-
----
+1. Open the [Neon Console](https://console.neon.tech/) and select the TradeFlow project.
+2. Choose **Connect** and verify the branch, database and role.
+3. Enable connection pooling and copy the URL into Render’s `DATABASE_URL`.
+4. Disable pooling and copy the direct URL into `DIRECT_URL` for Prisma migrations. Preserve the TLS parameters on both URLs.
+5. Rehearse migrations on an isolated branch before production. Keep both URLs private and out of the frontend.
 
 ## 2. Render Web Service Deployment (Backend)
 
@@ -50,10 +39,10 @@ This document provides step-by-step instructions for deploying and running **Tra
 
 | Variable Name | Example / Value | Description |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | `postgresql://postgres.[REF]:[PW]@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres?pgbouncer=true` | Pooled Postgres connection (Rule A3) |
-| `DIRECT_URL` | `postgresql://postgres.[REF]:[PW]@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres` | Direct Postgres connection for Prisma migrations (Rule A3 & D1) |
+| `DATABASE_URL` | Neon pooled URL | Pooled Postgres connection (Rule A3) |
+| `DIRECT_URL` | Neon direct URL | Direct Postgres connection for Prisma migrations (Rule A3 & D1) |
 | `JWT_SECRET` | `[A_STRONG_RANDOM_SECRET_KEY]` | Secret key for 15-minute access JWT verification (Rule B2) |
-| `HEARTBEAT_KEY` | `[A_SECRET_HEARTBEAT_KEY]` | Key to authorize Supabase anti-pause heartbeats (Rule F4) |
+| `HEARTBEAT_KEY` | `[A_SECRET_HEARTBEAT_KEY]` | Key to authorize database heartbeats (Rule F4) |
 | `ALLOWED_ORIGINS` | `https://tradeflow.vercel.app,http://localhost:3000` | Exact origins allowed by CORS (Rule B7) |
 | `NODE_ENV` | `production` | Production environment |
 | `PORT` | `10000` | Render listening port |
@@ -95,9 +84,9 @@ To conserve the shared 750 free Render hours while eliminating cold starts durin
 5. **Request Method:** `GET`
 6. Click **Create**.
 
-### Job 2: Supabase Daily Anti-Pause Heartbeat (Rule F4 & F5)
+### Job 2: Optional database Heartbeat (Rule F4 & F5)
 1. Click **Create Cronjob**.
-2. **Title:** `TradeFlow Supabase Heartbeat`
+2. **Title:** `TradeFlow Neon Heartbeat`
 3. **URL:** `https://tradeflow-api.onrender.com/health/heartbeat`
 4. **Schedule:** `Every day at 10:00 AM IST` (Expression: `30 4 * * *`).
 5. **Request Method:** `GET`
@@ -115,12 +104,13 @@ Run this on your laptop once a week:
 ```bash
 npm run db:backup
 ```
-- Exports all tables to timestamped files in `./backups/`.
+- Exports 20 application tables to paired JSON and SQL files in `./backups/`. Protect these files as sensitive data. Maintain independent database snapshots.
 - Summary table shows row counts.
 
 ### Database Restore
-To restore into a fresh database:
+Set DATABASE_URL and DIRECT_URL to the intended fresh database. Apply migrations first. Restore replaces all application table contents using the newest backup in the folder. Keep only the intended pair there. The CLI requires complete JSON and rejects legacy partial exports. See [release checks](REVIEW.md) before deployment.
 ```bash
+npm run prisma:migrate
 npm run db:restore
 ```
 
@@ -159,10 +149,8 @@ When transitioning to commercial production:
 - Upgrade Render instance from `Free` to `Starter`.
 - **Action:** Delete Job 1 in cron-job.org (pings are no longer needed).
 
-### Step 2: Supabase Pro ($25/month)
-- Upgrade Supabase project to `Pro`.
-- **Benefit:** Automated backups with 7-day point-in-time recovery; no 7-day inactivity pause.
-- **Action:** Delete Job 2 in cron-job.org.
+### Step 2. Neon recovery settings
+Check the project restore window, storage and compute limits. Rehearse recovery on a separate branch.
 
 ### Step 3: Vercel Pro ($20/month) or Cloudflare Pages (Free)
 - Upgrade Vercel to Pro or deploy static `dist` to Cloudflare Pages.

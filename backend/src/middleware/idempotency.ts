@@ -1,4 +1,5 @@
-import { Request, Response, NextFunction } from 'express';
+import type { CompanyScopedRequest } from './company.js';
+import { Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import prisma from '../prisma.js';
 
@@ -6,7 +7,7 @@ import prisma from '../prisma.js';
  * Idempotency Middleware (Rule F3)
  * Guarantees that retried mutations do not duplicate records.
  */
-export async function idempotencyMiddleware(req: Request, res: Response, next: NextFunction): Promise<void> {
+export async function idempotencyMiddleware(req: CompanyScopedRequest, res: Response, next: NextFunction): Promise<void> {
   // CRITICAL: Never apply idempotency caching to PUT/PATCH/DELETE — only POST creates.
   // PUT requests (invoice edits) with the same idempotency key would otherwise replay
   // the first edit's response on every subsequent edit, causing all changes to revert.
@@ -24,50 +25,50 @@ export async function idempotencyMiddleware(req: Request, res: Response, next: N
   const endpoint = `${req.method} ${req.baseUrl || ''}${req.path || req.url}`;
   const requestHash = crypto.createHash('sha256').update(JSON.stringify(req.body || {})).digest('hex');
 
-  try {
-    const cached = await prisma.idempotencyKey.findUnique({
-      where: { key: sanitizedKey }
-    });
+  const key = crypto.createHash('sha256').update(JSON.stringify([
+    req.user?.userId, req.company?.id, endpoint, sanitizedKey
+  ])).digest('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const keys = prisma.idempotencyKey;
 
-    if (cached) {
-      console.log(`[Idempotency HIT] Returning cached response for key: ${sanitizedKey} (${endpoint})`);
-      res.setHeader('X-Idempotent-Replay', 'true');
-      res.setHeader('X-Idempotency-Key', sanitizedKey);
-      res.status(cached.statusCode).json(cached.responseBody);
+  try {
+    // Reserve before dispatch so simultaneous retries cannot both mutate data.
+    await keys.deleteMany({ where: { key, expiresAt: { lte: now } } });
+    const claim = await keys.createMany({
+      data: [{ key, endpoint, requestHash, statusCode: 0, responseBody: {}, expiresAt }],
+      skipDuplicates: true
+    });
+    res.setHeader('X-Idempotency-Key', sanitizedKey);
+    if (!claim.count) {
+      const cached = await keys.findUnique({ where: { key } });
+      if (cached && cached.requestHash !== requestHash) {
+        res.status(409).json({ error: 'This retry key belongs to a different request.' });
+      } else if (!cached?.statusCode) {
+        res.status(409).json({ error: 'Request pending. Check the original result before resubmitting.' });
+      } else {
+        res.setHeader('X-Idempotent-Replay', 'true');
+        res.status(cached.statusCode).json(cached.responseBody);
+      }
       return;
     }
 
-    // Intercept res.json to capture response on successful completion
-    const originalJson = res.json.bind(res);
+    const send = res.json.bind(res);
     res.json = function (body: any) {
-      if (res.statusCode >= 200 && res.statusCode < 300) {
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        // Fire-and-forget with proper error logging – must NOT block the response
-        setImmediate(() => {
-          prisma.idempotencyKey.upsert({
-            where: { key: sanitizedKey },
-            create: {
-              key: sanitizedKey,
-              endpoint,
-              requestHash,
-              statusCode: res.statusCode,
-              responseBody: body,
-              expiresAt
-            },
-            update: {}
-          }).catch((err: any) => {
-            console.error(`[Idempotency Error] Failed to persist key ${sanitizedKey}:`, err.message);
-          });
-        });
-      }
-      res.setHeader('X-Idempotency-Key', sanitizedKey);
-      return originalJson(body);
+      const statusCode = res.statusCode;
+      const where = { key, expiresAt, statusCode: 0 };
+      const persist = statusCode >= 200 && statusCode < 300
+        ? keys.updateMany({ where, data: { statusCode, responseBody: body } })
+        : keys.deleteMany({ where });
+      // If persistence fails after a commit, leave the reservation in place.
+      void persist.catch(err => console.error('Retry key finalization failed', err))
+        .then(() => send(body)).catch(next);
+      return res;
     };
-
     next();
-  } catch (err: any) {
-    console.warn(`[Idempotency Warning] DB query failed, proceeding without cache:`, err.message);
-    next();
+  } catch (err) {
+    console.error('Retry key reservation failed', err);
+    res.status(503).json({ error: 'Cannot safely process this request. Please retry.' });
   }
 }
 

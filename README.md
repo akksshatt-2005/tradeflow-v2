@@ -89,7 +89,7 @@ flowchart TD
 | **Frontend** | React 18, TypeScript, Vite | `lucide-react`, `xlsx`, `canvas-confetti`, Vanilla CSS Design System |
 | **Backend** | Node.js, Express, TypeScript | `prisma`, `jsonwebtoken`, `bcryptjs`, `cors`, `helmet`, `dotenv` |
 | **Database** | PostgreSQL 15+ | Prisma Schema with relational migrations & indexes |
-| **Hosting** | Vercel (Frontend), Render (Backend), Supabase / Neon (PostgreSQL) | GitHub Actions Continuous Deployment |
+| **Hosting** | Vercel (Frontend), Render (Backend), Neon (PostgreSQL) | GitHub Actions Continuous Deployment |
 
 ---
 
@@ -117,7 +117,7 @@ flowchart TD
 │   │   ├── index.css            # Dark/Light pharma design system tokens
 │   │   └── main.tsx             # React DOM entry point
 │   └── vite.config.ts
-├── DEPLOYMENT.md                # Cloud deployment guide (Render, Vercel, Supabase)
+├── DEPLOYMENT.md                # Cloud deployment guide (Render, Vercel, Neon)
 ├── package.json                 # Monorepo workspace configuration
 └── README.md                    # Project documentation
 ```
@@ -128,7 +128,7 @@ flowchart TD
 
 ### Prerequisites
 - **Node.js**: v18.0.0 or higher
-- **PostgreSQL**: v15.0 or higher (or cloud connection like Neon/Supabase)
+- **PostgreSQL**: v15.0 or higher (or cloud connection like Neon)
 - **npm** or **pnpm**
 
 ### 1. Clone the Repository

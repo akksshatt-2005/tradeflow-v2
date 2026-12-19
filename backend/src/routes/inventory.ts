@@ -29,9 +29,10 @@ router.get('/summary', async (req: CompanyScopedRequest, res: Response) => {
           companyId,
           currentStock: { gt: 0 }
         },
-        include: {
+        select: {
+          currentStock: true, conversionFactor: true, ptr: true, mrp: true, expiryDate: true,
           item: {
-            select: { name: true, sku: true, unit: true, conversionFactor: true, minStockLevel: true }
+            select: { conversionFactor: true }
           }
         }
       })

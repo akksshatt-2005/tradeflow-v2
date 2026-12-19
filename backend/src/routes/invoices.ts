@@ -1,3 +1,4 @@
+import { deductSaleStock, SaleBatchConflict } from '../utils/saleStock.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -520,7 +521,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
     let totalIgst = 0;
 
     const validatedItems: any[] = [];
-    const batchUpdates: { batchId: string; newStock: number; qtyDeducted: number; unitPrice: number; itemId: string; batchNumber: string }[] = [];
+    const batchUpdates: { batchId: string; qtyDeducted: number; unitPrice: number; itemId: string; batchNumber: string }[] = [];
 
     for (const rawItem of items) {
       if (!rawItem.itemId || (!rawItem.batchId && !rawItem.batchNumber)) {
@@ -528,7 +529,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
         return;
       }
 
-      // Fetch batch from DB with lock / check stock
+      // Read batch details for pricing
       let batch: any = null;
       if (rawItem.batchId) {
         batch = await prisma.batch.findFirst({
@@ -634,7 +635,6 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
 
       batchUpdates.push({
         batchId: batch.id,
-        newStock: batch.currentStock - totalUnitsNeeded,
         qtyDeducted: totalUnitsNeeded,
         unitPrice,
         itemId: batch.itemId,
@@ -778,10 +778,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
 
       // 3. Deduct batch stock & write stock ledger audit
       for (const update of batchUpdates) {
-        await tx.batch.update({
-          where: { id: update.batchId },
-          data: { currentStock: update.newStock }
-        });
+        await deductSaleStock(tx, companyId, parsedInvoiceDate, update, update.qtyDeducted);
 
         await tx.stockLedger.create({
           data: {
@@ -846,6 +843,10 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       message: 'Sales invoice generated and stock deducted successfully'
     });
   } catch (error: any) {
+    if (error instanceof SaleBatchConflict) {
+      res.status(409).json({ error: error.message });
+      return;
+    }
     console.error('Error creating sales invoice:', error);
     res.status(500).json({ error: error.message || 'Failed to create sales invoice' });
   }
@@ -1136,17 +1137,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
 
       // 2. DEDUCT NEW ITEMS STOCK & WRITE NEW SALE ENTRIES
       for (const item of validatedItems) {
-        // Fetch current batch stock (post reversal)
-        const batch = await tx.batch.findUnique({ where: { id: item.batchId } });
-        if (!batch) {
-          throw new Error(`Batch "${item.batchNumber}" not found`);
-        }
-
-        // Deduct new stock
-        await tx.batch.update({
-          where: { id: item.batchId },
-          data: { currentStock: { decrement: item.totalUnitsNeeded } }
-        });
+        await deductSaleStock(tx, companyId, parsedInvoiceDate, item, item.totalUnitsNeeded);
 
         // Write append-only new SALE ledger entry
         await tx.stockLedger.create({
@@ -1302,6 +1293,10 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       message: 'Sales invoice updated and stock adjusted successfully'
     });
   } catch (error: any) {
+    if (error instanceof SaleBatchConflict) {
+      res.status(409).json({ error: error.message });
+      return;
+    }
     console.error('Error updating sales invoice:', error);
     res.status(500).json({ error: error.message || 'Failed to update sales invoice' });
   }

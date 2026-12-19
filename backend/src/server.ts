@@ -25,6 +25,10 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET?.trim()) {
+  throw new Error('JWT_SECRET is required in production');
+}
+
 const app = express();
 const PORT = process.env.PORT || 5001;
 
@@ -451,11 +455,10 @@ async function ensureTables() {
     `ALTER TABLE "invoice_items" ADD COLUMN IF NOT EXISTS "strips" INTEGER DEFAULT 0`,
     `ALTER TABLE "invoice_items" ADD COLUMN IF NOT EXISTS "loose_qty" INTEGER DEFAULT 0`,
 
-    // Update Default GST Rate to 5% across catalog and existing items
+    // Update Default GST Rate to 5% for new records
     `ALTER TABLE "items" ALTER COLUMN "gst_rate" SET DEFAULT 5.00`,
     `ALTER TABLE "purchase_items" ALTER COLUMN "gst_rate" SET DEFAULT 5.00`,
     `ALTER TABLE "invoice_items" ALTER COLUMN "gst_rate" SET DEFAULT 5.00`,
-    `UPDATE "items" SET "gst_rate" = 5.00 WHERE "gst_rate" = 12.00`,
 
     // Append-Only Immutability Trigger for stock_ledger (Bypassable for owner company reset)
     `CREATE OR REPLACE FUNCTION prevent_stock_ledger_mutation()
@@ -479,8 +482,6 @@ async function ensureTables() {
       WHEN others THEN null;
     END $$;`,
 
-    // Auto-heal any invoice where created_at is on 14 Oct IST (after 2026-10-13 18:30:00 UTC) but was recorded under 13 Oct due to client UTC bug
-    `UPDATE "invoices" SET "invoice_date" = "created_at" WHERE "created_at" >= '2026-10-13 18:30:00' AND "invoice_date" < '2026-10-13 18:30:00'`
   ];
 
   for (const sql of statements) {

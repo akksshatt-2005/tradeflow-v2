@@ -1,4 +1,4 @@
-const BASE_URL = process.env.BACKEND_URL || 'https://tradeflow-v2-1.onrender.com';
+const BASE_URL = process.env.BACKEND_URL || 'http://127.0.0.1:5001';
 
 async function runTest() {
   console.log('Testing against:', BASE_URL);

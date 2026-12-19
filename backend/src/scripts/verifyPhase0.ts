@@ -69,6 +69,9 @@ function startTestServer(): Promise<http.Server> {
 }
 
 export async function runPhase0Verification() {
+  if (process.env.NODE_ENV !== 'test_runner' || process.env.ALLOW_TEST_RESTORE !== 'yes') {
+    throw new Error('Use a disposable database with NODE_ENV=test_runner and ALLOW_TEST_RESTORE=yes');
+  }
   console.log('\n===============================================================');
   console.log('🧪 Trade Flow v2 - PHASE 0 AUTOMATED VERIFICATION SUITE');
   console.log('===============================================================\n');
@@ -195,32 +198,23 @@ export async function runPhase0Verification() {
     console.log('\n--- 4. Testing Idempotency on Company Creation (Rule F3) ---');
     const testIdemKey = `idem-comp-${Date.now()}`;
 
-    // First attempt
-    const idemRes1 = await makeRequest(`${BASE_URL}/companies`, {
+    const submit = (name = 'MedPlus Express') => makeRequest(`${BASE_URL}/companies`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'idempotency-key': testIdemKey
       }
-    }, { name: 'MedPlus Express' });
+    }, { name });
 
-    console.log(`[Test 4a] First submission -> HTTP ${idemRes1.statusCode}`);
-    const firstCompId = idemRes1.data?.company?.id;
-
-    // Second attempt with exact same key
-    const idemRes2 = await makeRequest(`${BASE_URL}/companies`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'idempotency-key': testIdemKey
-      }
-    }, { name: 'MedPlus Express' });
-
-    console.log(`[Test 4b] Duplicate submission -> HTTP ${idemRes2.statusCode}`);
-    const isReplay = idemRes2.headers['x-idempotent-replay'] === 'true' || idemRes2.statusCode === 201;
-    const sameId = idemRes2.data?.company?.id === firstCompId;
-
-    if (sameId && (idemRes2.statusCode === 201 || idemRes2.statusCode === 200)) {
+    const attempts = await Promise.all([submit(), submit()]);
+    const created = attempts.filter(r => r.statusCode === 201 && !r.headers['x-idempotent-replay']);
+    const firstId = created[0]?.data?.company?.id;
+    const replay = await submit();
+    const conflict = await submit('Different company');
+    if (created.length === 1 && firstId &&
+        attempts.every(r => r.statusCode === 409 || r.data?.company?.id === firstId) &&
+        replay.headers['x-idempotent-replay'] === 'true' && replay.data?.company?.id === firstId &&
+        conflict.statusCode === 409) {
       console.log(`✅ PASS: Duplicate idempotency key returned cached original company record.`);
       results.idempotencyCompanyCreation = true;
     }
@@ -266,6 +260,7 @@ export async function runPhase0Verification() {
     console.table(results);
     console.log('===============================================================\n');
   }
+  if (!Object.values(results).every(Boolean)) throw new Error("Phase 0 verification failed");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

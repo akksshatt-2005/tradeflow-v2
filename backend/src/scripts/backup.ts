@@ -1,3 +1,4 @@
+import { APP_TABLES, truncateTables } from './backupTables.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -6,16 +7,6 @@ import prisma from '../prisma.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const APP_TABLES = [
-  'heartbeat',
-  'idempotency_keys',
-  'users',
-  'companies',
-  'user_companies',
-  'refresh_tokens',
-  'login_attempts'
-];
-
 export async function runBackup(outputDir: string | null = null) {
   const backupsDir = outputDir || path.resolve(__dirname, '../../../backups');
   if (!fs.existsSync(backupsDir)) {
@@ -23,7 +14,7 @@ export async function runBackup(outputDir: string | null = null) {
   }
 
   const now = new Date();
-  const timestamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const timestamp = now.toISOString().replace(/[:.]/g, '-').slice(0, 23);
   const sqlFilePath = path.join(backupsDir, `tradeflow_backup_${timestamp}.sql`);
   const jsonFilePath = path.join(backupsDir, `tradeflow_backup_${timestamp}.json`);
 
@@ -47,44 +38,25 @@ export async function runBackup(outputDir: string | null = null) {
 
     const summary: Record<string, number> = {};
 
-    for (const table of APP_TABLES) {
-      try {
-        const rows: any[] = await prisma.$queryRawUnsafe(`SELECT * FROM "${table}" ORDER BY 1 ASC`);
-        backupData.data[table] = rows;
-        backupData.meta.tables[table] = rows.length;
-        summary[table] = rows.length;
-
-        console.log(`✅ Table "${table}": Exported ${rows.length} rows`);
-
-        if (rows.length > 0) {
-          sqlDump += `-- Data for table: ${table} (${rows.length} rows)\n`;
-          sqlDump += `TRUNCATE TABLE "${table}" CASCADE;\n`;
-
-          const columns = Object.keys(rows[0]);
-          const colList = columns.map(c => `"${c}"`).join(', ');
-
-          for (const row of rows) {
-            const values = columns.map(col => {
-              const val = row[col];
-              if (val === null || val === undefined) return 'NULL';
-              if (typeof val === 'number') return val;
-              if (typeof val === 'boolean') return val ? 'TRUE' : 'FALSE';
-              if (val instanceof Date) return `'${val.toISOString()}'`;
-              if (typeof val === 'object') return `'${JSON.stringify(val).replace(/'/g, "''")}'::jsonb`;
-              return `'${String(val).replace(/'/g, "''")}'`;
-            }).join(', ');
-
-            sqlDump += `INSERT INTO "${table}" (${colList}) VALUES (${values});\n`;
-          }
-          sqlDump += `\n`;
+    sqlDump += `BEGIN;\nSET LOCAL standard_conforming_strings = on;\n${truncateTables};\n`;
+    await prisma.$transaction(async tx => {
+      for (const table of APP_TABLES) {
+        const rows = await tx.$queryRawUnsafe<{ record: object }[]>(
+          `SELECT row_to_json(t) AS record FROM "${table}" t`
+        );
+        const records = rows.map(row => row.record);
+        backupData.data[table] = records;
+        backupData.meta.tables[table] = summary[table] = records.length;
+        if (records.length) {
+          const json = JSON.stringify(records).replace(/'/g, "''");
+          sqlDump += `INSERT INTO "${table}" SELECT * FROM json_populate_recordset(NULL::"${table}", '${json}'::json);\n`;
         }
-      } catch (err: any) {
-        console.warn(`⚠️ Notice querying table ${table}:`, err.message);
       }
-    }
+    }, { isolationLevel: 'RepeatableRead', timeout: 120_000 });
+    sqlDump += 'COMMIT;\n';
 
-    fs.writeFileSync(sqlFilePath, sqlDump, 'utf8');
-    fs.writeFileSync(jsonFilePath, JSON.stringify(backupData, null, 2), 'utf8');
+    fs.writeFileSync(sqlFilePath, sqlDump, { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(jsonFilePath, JSON.stringify(backupData, null, 2), { mode: 0o600, flag: 'wx' });
 
     console.log(`\n======================================================`);
     console.log(`🎉 BACKUP COMPLETED SUCCESSFULLY!`);

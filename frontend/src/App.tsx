@@ -4,8 +4,8 @@ import ErrorBoundary from './components/ErrorBoundary';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
 import SelectCompany from './pages/SelectCompany';
-import Dashboard from './pages/Dashboard';
-import SuperAdminPortal from './pages/SuperAdminPortal';
+const Dashboard = React.lazy(() => import('./pages/Dashboard'));
+const SuperAdminPortal = React.lazy(() => import('./pages/SuperAdminPortal'));
 
 function MainApp() {
   const { user, activeCompany, loading } = useAuth();
@@ -91,7 +91,9 @@ export default function App() {
   return (
     <ErrorBoundary fallbackTitle="TradeFlow encountered an unexpected error">
       <AuthProvider>
-        <MainApp />
+        <React.Suspense fallback={<div role="status">Loading workspace…</div>}>
+          <MainApp />
+        </React.Suspense>
       </AuthProvider>
     </ErrorBoundary>
   );
