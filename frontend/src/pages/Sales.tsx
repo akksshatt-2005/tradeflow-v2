@@ -1,3 +1,4 @@
+import { BILLS_PER_PAGE, exportPeriod, useSalesReport } from './useSalesReport';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -45,7 +46,7 @@ import {
   QrCode
 } from 'lucide-react';
 
-interface InvoiceListItem {
+export interface InvoiceListItem {
   id: string;
   invoiceNumber: string;
   invoiceDate: string;
@@ -162,15 +163,43 @@ export interface GroupedPatientReturn {
 type PeriodOption = 'TODAY' | 'WEEK' | 'MONTH' | 'ALL' | 'CUSTOM';
 type SalesTab = 'INVOICES' | 'RETURNS';
 
+function groupVouchers(patientReturns: PatientReturnItem[]) {
+  const map = new Map<string, GroupedPatientReturn>();
+
+  for (const ret of patientReturns) {
+    const vKey = ret.voucherNumber || ret.id;
+    if (!map.has(vKey)) {
+      map.set(vKey, {
+        voucherNumber: ret.voucherNumber || `RET-${ret.id.slice(0, 8)}`,
+        createdAt: ret.createdAt,
+        patientName: ret.patientName || 'Cash Customer',
+        reason: ret.reason || 'Patient Return',
+        createdByUser: ret.createdByUser || 'Staff',
+        totalDiscountPercent: ret.totalDiscountPercent ?? 0,
+        totalRefundAmount: 0,
+        totalUnitsReturned: 0,
+        items: []
+      });
+    }
+    const grp = map.get(vKey)!;
+    grp.totalRefundAmount = (Math.round(grp.totalRefundAmount * 100) + Math.round(ret.refundAmount * 100)) / 100;
+    grp.totalUnitsReturned += ret.unitsReturned;
+    grp.items.push(ret);
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
 interface SalesProps {
   initialShowPOS?: boolean;
 }
 
 export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
   const { activeCompany } = useAuth();
-  const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
-  const [patientReturns, setPatientReturns] = useState<PatientReturnItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
+  const [mutating, setMutating] = useState(false);
   const [activeTab, setActiveTab] = useState<SalesTab>('INVOICES');
   const [period, setPeriod] = useState<PeriodOption>('TODAY');
   const [customStartDate, setCustomStartDate] = useState<string>('');
@@ -256,6 +285,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showPaymentModal, viewingInvoice, viewingMultiReturnSlip, showReturnModal]);
 
+  // Both bounds are inclusive, with today counted as one day.
   const getDateRangeForPeriod = (p: PeriodOption, customStart?: string, customEnd?: string) => {
     const now = new Date();
     const todayStr = getLocalDateString(now);
@@ -264,11 +294,11 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
       return { startDate: todayStr, endDate: todayStr, label: "Today's Sale (1 Day)" };
     }
     if (p === 'WEEK') {
-      const past7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+      const past7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
       return { startDate: getLocalDateString(past7), endDate: todayStr, label: '1 Week Sale (Last 7 Days)' };
     }
     if (p === 'MONTH') {
-      const past30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+      const past30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
       return { startDate: getLocalDateString(past30), endDate: todayStr, label: '1 Month Sale (Last 30 Days)' };
     }
     if (p === 'CUSTOM') {
@@ -281,173 +311,132 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
     return { startDate: '', endDate: '', label: 'All Records' };
   };
 
-  useEffect(() => {
-    if (period !== 'CUSTOM') {
-      fetchSalesData(period);
-    } else if (customStartDate && customEndDate) {
-      fetchSalesData('CUSTOM', customStartDate, customEndDate);
-    }
-  }, [activeCompany?.id, period, customStartDate, customEndDate]);
+  const range = getDateRangeForPeriod(period, customStartDate, customEndDate);
+  const { report, page, setPage, refresh: fetchSalesData, pending, failure } = useSalesReport({
+    companyId: activeCompany?.id, ...range, search, type: saleFilter, tab: activeTab,
+    valid: period !== 'CUSTOM' || !!(customStartDate && customEndDate && customStartDate <= customEndDate)
+  });
+  const loading = mutating || !report;
+  const invoices = report?.invoices ?? [];
+  const groupedReturns = useMemo(() => groupVouchers(report?.returns ?? []), [report]);
+  const {
+    invoiceCount = 0, activeCount = 0, b2bCount = 0, voucherCount = 0, returnCount = 0,
+    grossSalesVal = 0, totalReturnsVal = 0, netSalesVal = 0, totalReceivedVal = 0,
+    cashReceivedVal = 0, upiReceivedVal = 0, cardReceivedVal = 0,
+    cashCount = 0, upiCount = 0, cardCount = 0, netProfitVal = 0
+  } = report?.summary ?? {};
+  const b2cCount = invoiceCount - b2bCount;
+  const otherReceivedVal = Math.max(0, totalReceivedVal - cashReceivedVal - upiReceivedVal - cardReceivedVal);
+  const profitMarginPct = netSalesVal > 0 ? netProfitVal / netSalesVal * 100 : 0;
 
-  const fetchSalesData = async (overridePeriod?: PeriodOption, overrideStart?: string, overrideEnd?: string) => {
-    if (!activeCompany) return;
+  const handleExportSales = async () => {
+    if (!activeCompany || exporting) return;
+    setExporting(true);
     try {
-      setLoading(true);
-      setError(null);
-      const activePeriod = overridePeriod ?? period;
-      const { startDate, endDate } = getDateRangeForPeriod(
-        activePeriod,
-        overrideStart ?? customStartDate,
-        overrideEnd ?? customEndDate
-      );
+      const {invoices, returns: patientReturns, summary} = await exportPeriod(activeCompany.id, range);
+      const groupedReturns = groupVouchers(patientReturns);
+      if (invoices.length === 0 && patientReturns.length === 0) {
+        alert('No sales or return records to export for this period.');
+        return;
+      }
 
-      const queryParams: Record<string, string> = { limit: '1000' };
-      if (startDate) queryParams.startDate = startDate;
-      if (endDate) queryParams.endDate = endDate;
+      const workbook = XLSX.utils.book_new();
 
-      const queryString = new URLSearchParams(queryParams).toString();
+      // Sheet 1: Invoices
+      if (invoices.length > 0) {
+        const invData = invoices.map((inv, idx) => ({
+          'S.No': idx + 1,
+          'Invoice #': inv.invoiceNumber,
+          'Invoice Date': inv.invoiceDate ? getLocalDateString(new Date(inv.invoiceDate)) : '',
+          'Customer / Party Name': (inv.customerName && inv.customerName !== 'Cash Customer') ? inv.customerName : (inv.party?.mailTo || inv.party?.name || inv.customerName),
+          'Customer Phone': inv.customerPhone || inv.party?.phone || '',
+          'Doctor Name': inv.doctorName || '',
+          'Patient Name': inv.patientName || '',
+          'Payment Mode': inv.paymentMode,
+          'Items Count': inv.itemsCount,
+          'Taxable (₹)': inv.taxableAmount,
+          'Total Tax (₹)': inv.totalTax,
+          'Grand Total (₹)': inv.grandTotal,
+          'Paid Amount (₹)': inv.paidAmount,
+          'Balance Due (₹)': inv.balanceAmount,
+          'Status': inv.status,
+          'Billed By': inv.createdByUser,
+          'Notes': inv.notes || ''
+        }));
+        const wsInv = XLSX.utils.json_to_sheet(invData);
+        XLSX.utils.book_append_sheet(workbook, wsInv, 'Sales Invoices (Gross)');
+      }
 
-      const [invRes, retRes] = await Promise.all([
-        api.get<{ invoices: InvoiceListItem[] }>(`/api/invoices?${queryString}`, {
-          companyId: activeCompany.id
-        }).catch(err => {
-          console.error('Invoice fetch error:', err);
-          return { invoices: [] };
-        }),
-        api.get<{ returns: PatientReturnItem[] }>(`/api/inventory/patient-returns?${queryString}`, {
-          companyId: activeCompany.id
-        }).catch(err => {
-          console.error('Patient returns fetch error:', err);
-          return { returns: [] };
-        })
-      ]);
+      // Sheet 2: Patient Return Vouchers (Grouped)
+      if (groupedReturns.length > 0) {
+        const retVoucherData = groupedReturns.map((grp, idx) => ({
+          'S.No': idx + 1,
+          'Voucher #': grp.voucherNumber,
+          'Return Date': new Date(grp.createdAt).toLocaleString('en-IN'),
+          'Patient Name': grp.patientName,
+          'Items Count': grp.items.length,
+          'Medicines Summary': grp.items.map(i => `${i.medicineName} (${i.unitsReturned} units)`).join('; '),
+          'Total Units Inwarded': grp.totalUnitsReturned,
+          'Total Refund Amount (₹)': grp.totalRefundAmount,
+          'Return Reason': grp.reason,
+          'Processed By': grp.createdByUser
+        }));
+        const wsRetVouchers = XLSX.utils.json_to_sheet(retVoucherData);
+        XLSX.utils.book_append_sheet(workbook, wsRetVouchers, 'Patient Returns (Vouchers)');
 
-      setInvoices(invRes.invoices || []);
-      setPatientReturns(retRes.returns || []);
+        // Sheet 3: Itemized Return Lines
+        const retItemData = patientReturns.map((ret, idx) => ({
+          'S.No': idx + 1,
+          'Voucher #': ret.voucherNumber,
+          'Return Date': new Date(ret.createdAt).toLocaleString('en-IN'),
+          'Patient Name': ret.patientName,
+          'Medicine Name': ret.medicineName,
+          'Batch Number': ret.batchNumber,
+          'Expiry Date': ret.expiryDate || '',
+          'Strips Returned': ret.strips,
+          'Loose Tabs Returned': ret.looseQty,
+          'Total Units Inwarded': ret.unitsReturned,
+          'MRP / Unit (₹)': ret.mrp,
+          'Refund Amount (₹)': ret.refundAmount,
+          'Return Reason': ret.reason,
+          'Processed By': ret.createdByUser
+        }));
+        const wsRetItems = XLSX.utils.json_to_sheet(retItemData);
+        XLSX.utils.book_append_sheet(workbook, wsRetItems, 'Return Lines (Itemized)');
+      }
+
+      // Sheet 4: Financial Period Summary
+      const { grossSalesVal: grossVal, totalReturnsVal: returnVal, netSalesVal: netVal,
+        totalReceivedVal: receivedVal, netCostVal: netCost, netProfitVal: netProfit,
+        cashReceivedVal: cashVal, upiReceivedVal: upiVal, cardReceivedVal: cardVal } = summary;
+      const marginPct = netVal > 0 ? ((netProfit / netVal) * 100).toFixed(1) : '0.0';
+
+      const summaryData = [
+        { 'Metric': 'Selected Period', 'Value': getDateRangeForPeriod(period, customStartDate, customEndDate).label },
+        { 'Metric': 'Gross Invoiced Sales (A)', 'Value': `₹${grossVal.toFixed(2)}` },
+        { 'Metric': 'Patient Returns / Refunds (B)', 'Value': `-₹${returnVal.toFixed(2)}` },
+        { 'Metric': 'NET REALIZED SALES (A - B)', 'Value': `₹${netVal.toFixed(2)}` },
+        { 'Metric': 'Total Purchase Cost / Inward PTR', 'Value': `₹${netCost.toFixed(2)}` },
+        { 'Metric': 'TOTAL ESTIMATED PROFIT (MRP - Purchase Cost)', 'Value': `₹${netProfit.toFixed(2)}` },
+        { 'Metric': 'Profit Margin (%)', 'Value': `${marginPct}%` },
+        { 'Metric': 'Collected Cash / UPI Total', 'Value': `₹${receivedVal.toFixed(2)}` },
+        { 'Metric': '  ↳ Cash Sales Collected', 'Value': `₹${cashVal.toFixed(2)}` },
+        { 'Metric': '  ↳ UPI Sales Collected', 'Value': `₹${upiVal.toFixed(2)}` },
+        ...(cardVal > 0 ? [{ 'Metric': '  ↳ Card Sales Collected', 'Value': `₹${cardVal.toFixed(2)}` }] : []),
+        { 'Metric': 'Total Invoices Count', 'Value': summary.activeCount },
+        { 'Metric': 'Total Return Vouchers Count', 'Value': groupedReturns.length },
+        { 'Metric': 'Total Return Items Count', 'Value': patientReturns.length }
+      ];
+      const wsSummary = XLSX.utils.json_to_sheet(summaryData);
+      XLSX.utils.book_append_sheet(workbook, wsSummary, 'Sales & Returns Summary');
+
+      const compName = (activeCompany?.name || 'Pharmacy').replace(/[^a-zA-Z0-9_-]/g, '_');
+      XLSX.writeFile(workbook, `Sales_and_Patient_Returns_${compName}_${getLocalDateString()}.xlsx`);
     } catch (err: any) {
-      console.error('Failed to fetch sales data:', err);
-      setError('Failed to load sales records. Please check connection.');
+      setError(err.message || 'Failed to export sales');
     } finally {
-      setLoading(false);
+      setExporting(false);
     }
-  };
-
-  const handleExportSales = () => {
-    if (invoices.length === 0 && patientReturns.length === 0) {
-      alert('No sales or return records to export for this period.');
-      return;
-    }
-
-    const workbook = XLSX.utils.book_new();
-
-    // Sheet 1: Invoices
-    if (invoices.length > 0) {
-      const invData = invoices.map((inv, idx) => ({
-        'S.No': idx + 1,
-        'Invoice #': inv.invoiceNumber,
-        'Invoice Date': inv.invoiceDate ? getLocalDateString(new Date(inv.invoiceDate)) : '',
-        'Customer / Party Name': (inv.customerName && inv.customerName !== 'Cash Customer') ? inv.customerName : (inv.party?.mailTo || inv.party?.name || inv.customerName),
-        'Customer Phone': inv.customerPhone || inv.party?.phone || '',
-        'Doctor Name': inv.doctorName || '',
-        'Patient Name': inv.patientName || '',
-        'Payment Mode': inv.paymentMode,
-        'Items Count': inv.itemsCount,
-        'Taxable (₹)': inv.taxableAmount,
-        'Total Tax (₹)': inv.totalTax,
-        'Grand Total (₹)': inv.grandTotal,
-        'Paid Amount (₹)': inv.paidAmount,
-        'Balance Due (₹)': inv.balanceAmount,
-        'Status': inv.status,
-        'Billed By': inv.createdByUser,
-        'Notes': inv.notes || ''
-      }));
-      const wsInv = XLSX.utils.json_to_sheet(invData);
-      XLSX.utils.book_append_sheet(workbook, wsInv, 'Sales Invoices (Gross)');
-    }
-
-    // Sheet 2: Patient Return Vouchers (Grouped)
-    if (groupedReturns.length > 0) {
-      const retVoucherData = groupedReturns.map((grp, idx) => ({
-        'S.No': idx + 1,
-        'Voucher #': grp.voucherNumber,
-        'Return Date': new Date(grp.createdAt).toLocaleString('en-IN'),
-        'Patient Name': grp.patientName,
-        'Items Count': grp.items.length,
-        'Medicines Summary': grp.items.map(i => `${i.medicineName} (${i.unitsReturned} units)`).join('; '),
-        'Total Units Inwarded': grp.totalUnitsReturned,
-        'Total Refund Amount (₹)': grp.totalRefundAmount,
-        'Return Reason': grp.reason,
-        'Processed By': grp.createdByUser
-      }));
-      const wsRetVouchers = XLSX.utils.json_to_sheet(retVoucherData);
-      XLSX.utils.book_append_sheet(workbook, wsRetVouchers, 'Patient Returns (Vouchers)');
-
-      // Sheet 3: Itemized Return Lines
-      const retItemData = patientReturns.map((ret, idx) => ({
-        'S.No': idx + 1,
-        'Voucher #': ret.voucherNumber,
-        'Return Date': new Date(ret.createdAt).toLocaleString('en-IN'),
-        'Patient Name': ret.patientName,
-        'Medicine Name': ret.medicineName,
-        'Batch Number': ret.batchNumber,
-        'Expiry Date': ret.expiryDate || '',
-        'Strips Returned': ret.strips,
-        'Loose Tabs Returned': ret.looseQty,
-        'Total Units Inwarded': ret.unitsReturned,
-        'MRP / Unit (₹)': ret.mrp,
-        'Refund Amount (₹)': ret.refundAmount,
-        'Return Reason': ret.reason,
-        'Processed By': ret.createdByUser
-      }));
-      const wsRetItems = XLSX.utils.json_to_sheet(retItemData);
-      XLSX.utils.book_append_sheet(workbook, wsRetItems, 'Return Lines (Itemized)');
-    }
-
-    // Sheet 4: Financial Period Summary
-    const activeInvs = invoices.filter(inv => inv.status !== 'CANCELLED');
-    const grossVal = activeInvs.reduce((sum, inv) => sum + inv.grandTotal, 0);
-    const returnVal = patientReturns.reduce((sum, ret) => sum + ret.refundAmount, 0);
-    const netVal = Math.max(0, grossVal - returnVal);
-    const receivedVal = activeInvs.reduce((sum, inv) => sum + inv.paidAmount, 0);
-
-    const grossCost = activeInvs.reduce((sum, inv) => sum + (inv.costAmount || 0), 0);
-    const retCost = patientReturns.reduce((sum, ret) => {
-      const factor = ret.conversionFactor || 1;
-      const ptr = ret.ptr || 0;
-      const cost = (ret.strips > 0 || ret.looseQty > 0)
-        ? (ret.strips * ptr) + (ret.looseQty * (ptr / factor))
-        : (ret.unitsReturned * (ptr / factor));
-      return sum + cost;
-    }, 0);
-    const netCost = Math.max(0, grossCost - retCost);
-    const netProfit = Math.max(0, netVal - netCost);
-    const marginPct = netVal > 0 ? ((netProfit / netVal) * 100).toFixed(1) : '0.0';
-
-    const cashVal = activeInvs.filter(inv => (inv.paymentMode || '').toUpperCase() === 'CASH').reduce((sum, inv) => sum + inv.paidAmount, 0);
-    const upiVal = activeInvs.filter(inv => (inv.paymentMode || '').toUpperCase() === 'UPI').reduce((sum, inv) => sum + inv.paidAmount, 0);
-    const cardVal = activeInvs.filter(inv => (inv.paymentMode || '').toUpperCase() === 'CARD').reduce((sum, inv) => sum + inv.paidAmount, 0);
-
-    const summaryData = [
-      { 'Metric': 'Selected Period', 'Value': getDateRangeForPeriod(period, customStartDate, customEndDate).label },
-      { 'Metric': 'Gross Invoiced Sales (A)', 'Value': `₹${grossVal.toFixed(2)}` },
-      { 'Metric': 'Patient Returns / Refunds (B)', 'Value': `-₹${returnVal.toFixed(2)}` },
-      { 'Metric': 'NET REALIZED SALES (A - B)', 'Value': `₹${netVal.toFixed(2)}` },
-      { 'Metric': 'Total Purchase Cost / Inward PTR', 'Value': `₹${netCost.toFixed(2)}` },
-      { 'Metric': 'TOTAL ESTIMATED PROFIT (MRP - Purchase Cost)', 'Value': `₹${netProfit.toFixed(2)}` },
-      { 'Metric': 'Profit Margin (%)', 'Value': `${marginPct}%` },
-      { 'Metric': 'Collected Cash / UPI Total', 'Value': `₹${receivedVal.toFixed(2)}` },
-      { 'Metric': '  ↳ Cash Sales Collected', 'Value': `₹${cashVal.toFixed(2)}` },
-      { 'Metric': '  ↳ UPI Sales Collected', 'Value': `₹${upiVal.toFixed(2)}` },
-      ...(cardVal > 0 ? [{ 'Metric': '  ↳ Card Sales Collected', 'Value': `₹${cardVal.toFixed(2)}` }] : []),
-      { 'Metric': 'Total Invoices Count', 'Value': activeInvs.length },
-      { 'Metric': 'Total Return Vouchers Count', 'Value': groupedReturns.length },
-      { 'Metric': 'Total Return Items Count', 'Value': patientReturns.length }
-    ];
-    const wsSummary = XLSX.utils.json_to_sheet(summaryData);
-    XLSX.utils.book_append_sheet(workbook, wsSummary, 'Sales & Returns Summary');
-
-    const compName = (activeCompany?.name || 'Pharmacy').replace(/[^a-zA-Z0-9_-]/g, '_');
-    XLSX.writeFile(workbook, `Sales_and_Patient_Returns_${compName}_${getLocalDateString()}.xlsx`);
   };
 
   const handleViewInvoice = async (invoiceId: string) => {
@@ -542,7 +531,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
     if (!confirmDelete) return;
 
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       await api.delete(`/api/invoices/${invoiceId}`, {
         companyId: activeCompany.id
@@ -550,12 +539,12 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
       if (viewingInvoice?.id === invoiceId) {
         setViewingInvoice(null);
       }
-      await fetchSalesData();
+      fetchSalesData();
     } catch (err: any) {
       console.error('Failed to cancel invoice:', err);
       setError(err.response?.data?.error || err.message || 'Failed to cancel invoice');
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   };
 
@@ -569,158 +558,20 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
     if (!confirmed) return;
 
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       await api.delete(`/api/inventory/patient-returns/${encodeURIComponent(voucherNumber)}`, {
         companyId: activeCompany.id
       });
       setSuccessMessage(`Patient Return Voucher "${voucherNumber}" was successfully deleted and restored stock was reversed.`);
-      await fetchSalesData();
+      fetchSalesData();
     } catch (err: any) {
       console.error('Failed to delete return voucher:', err);
       setError(err.response?.data?.error || err.message || 'Failed to delete return voucher');
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   };
-
-  // Filter and sort invoices
-  const filteredInvoices = [...invoices]
-    .sort((a, b) => {
-      const dateA = new Date(a.invoiceDate).getTime();
-      const dateB = new Date(b.invoiceDate).getTime();
-      if (dateB !== dateA) return dateB - dateA;
-      const createdA = new Date(a.createdAt || a.invoiceDate).getTime();
-      const createdB = new Date(b.createdAt || b.invoiceDate).getTime();
-      return createdB - createdA;
-    })
-    .filter(inv => {
-      // B2B vs B2C filter
-      const hasGst = Boolean((inv.customerGstin && inv.customerGstin.trim().length >= 10) || (inv.party?.gstin && inv.party.gstin.trim().length >= 10));
-      if (saleFilter === 'B2B' && !hasGst) return false;
-      if (saleFilter === 'B2C' && hasGst) return false;
-
-      // Text search
-      return (
-        inv.invoiceNumber.toLowerCase().includes(search.toLowerCase()) ||
-        (inv.customerName && inv.customerName.toLowerCase().includes(search.toLowerCase())) ||
-        (inv.patientName && inv.patientName.toLowerCase().includes(search.toLowerCase())) ||
-        (inv.customerPhone && inv.customerPhone.includes(search)) ||
-        (inv.customerGstin && inv.customerGstin.toLowerCase().includes(search.toLowerCase())) ||
-        (inv.doctorName && inv.doctorName.toLowerCase().includes(search.toLowerCase())) ||
-        (inv.paymentMode && inv.paymentMode.toLowerCase().includes(search.toLowerCase()))
-      );
-    });
-
-  const b2bCount = useMemo(() => {
-    return invoices.filter(inv => Boolean((inv.customerGstin && inv.customerGstin.trim().length >= 10) || (inv.party?.gstin && inv.party.gstin.trim().length >= 10))).length;
-  }, [invoices]);
-
-  const BILLS_PER_PAGE = 25;
-  const [invoicePage, setInvoicePage] = useState(1);
-  const [returnsPage, setReturnsPage] = useState(1);
-
-  useEffect(() => {
-    setInvoicePage(1);
-    setReturnsPage(1);
-  }, [search, period, saleFilter, customStartDate, customEndDate, activeTab]);
-
-  const paginatedInvoices = useMemo(() => {
-    const start = (invoicePage - 1) * BILLS_PER_PAGE;
-    return filteredInvoices.slice(start, start + BILLS_PER_PAGE);
-  }, [filteredInvoices, invoicePage]);
-
-  const b2cCount = useMemo(() => {
-    return Math.max(0, invoices.length - b2bCount);
-  }, [invoices.length, b2bCount]);
-
-  // Group patient returns by voucherNumber so multi-item returns appear as 1 return entry
-  const groupedReturns = useMemo<GroupedPatientReturn[]>(() => {
-    const map = new Map<string, GroupedPatientReturn>();
-
-    for (const ret of patientReturns) {
-      const vKey = ret.voucherNumber || ret.id;
-      if (!map.has(vKey)) {
-        map.set(vKey, {
-          voucherNumber: ret.voucherNumber || `RET-${ret.id.slice(0, 8)}`,
-          createdAt: ret.createdAt,
-          patientName: ret.patientName || 'Cash Customer',
-          reason: ret.reason || 'Patient Return',
-          createdByUser: ret.createdByUser || 'Staff',
-          totalDiscountPercent: ret.totalDiscountPercent ?? 0,
-          totalRefundAmount: 0,
-          totalUnitsReturned: 0,
-          items: []
-        });
-      }
-      const grp = map.get(vKey)!;
-      grp.totalRefundAmount += ret.refundAmount;
-      grp.totalUnitsReturned += ret.unitsReturned;
-      grp.items.push(ret);
-    }
-
-    return Array.from(map.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
-  }, [patientReturns]);
-
-  // Filter grouped patient returns
-  const filteredGroupedReturns = useMemo<GroupedPatientReturn[]>(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return groupedReturns;
-    return groupedReturns.filter(grp =>
-      grp.voucherNumber.toLowerCase().includes(q) ||
-      grp.patientName.toLowerCase().includes(q) ||
-      grp.reason.toLowerCase().includes(q) ||
-      grp.items.some(
-        itm =>
-          itm.medicineName.toLowerCase().includes(q) ||
-          itm.batchNumber.toLowerCase().includes(q) ||
-          itm.sku.toLowerCase().includes(q)
-      )
-    );
-  }, [groupedReturns, search]);
-
-  const activeInvoices = invoices.filter(inv => inv.status !== 'CANCELLED');
-  const grossSalesVal = activeInvoices.reduce((sum, inv) => sum + inv.grandTotal, 0);
-  const totalReturnsVal = patientReturns.reduce((sum, ret) => sum + ret.refundAmount, 0);
-  const netSalesVal = Math.max(0, grossSalesVal - totalReturnsVal);
-  const totalReceivedVal = activeInvoices.reduce((sum, inv) => sum + inv.paidAmount, 0);
-
-  // Breakdown of collections by payment mode (Cash flow & Digital)
-  const cashReceivedVal = activeInvoices
-    .filter(inv => (inv.paymentMode || '').toUpperCase() === 'CASH')
-    .reduce((sum, inv) => sum + (inv.paidAmount || 0), 0);
-
-  const upiReceivedVal = activeInvoices
-    .filter(inv => (inv.paymentMode || '').toUpperCase() === 'UPI')
-    .reduce((sum, inv) => sum + (inv.paidAmount || 0), 0);
-
-  const cardReceivedVal = activeInvoices
-    .filter(inv => (inv.paymentMode || '').toUpperCase() === 'CARD')
-    .reduce((sum, inv) => sum + (inv.paidAmount || 0), 0);
-
-  const otherReceivedVal = Math.max(0, totalReceivedVal - cashReceivedVal - upiReceivedVal - cardReceivedVal);
-
-  const cashCount = activeInvoices.filter(inv => (inv.paymentMode || '').toUpperCase() === 'CASH').length;
-  const upiCount = activeInvoices.filter(inv => (inv.paymentMode || '').toUpperCase() === 'UPI').length;
-  const cardCount = activeInvoices.filter(inv => (inv.paymentMode || '').toUpperCase() === 'CARD').length;
-
-  // Total Purchase Cost & Profit (MRP - Purchase Price / PTR minus returns)
-  const grossCostVal = activeInvoices.reduce((sum, inv) => sum + (inv.costAmount || 0), 0);
-  const returnedCostVal = patientReturns.reduce((sum, ret) => {
-    const factor = ret.conversionFactor || 1;
-    const ptr = ret.ptr || 0;
-    const cost = (ret.strips > 0 || ret.looseQty > 0)
-      ? (ret.strips * ptr) + (ret.looseQty * (ptr / factor))
-      : (ret.unitsReturned * (ptr / factor));
-    return sum + cost;
-  }, 0);
-  const netCostVal = Math.max(0, grossCostVal - returnedCostVal);
-
-  const grossProfitVal = activeInvoices.reduce((sum, inv) => sum + (inv.profitAmount || 0), 0);
-  const netProfitVal = Math.max(0, grossProfitVal - Math.max(0, totalReturnsVal - returnedCostVal));
-  const profitMarginPct = netSalesVal > 0 ? ((netProfitVal / netSalesVal) * 100) : 0;
 
   if (showPOS) {
     return (
@@ -763,6 +614,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <button
             onClick={handleExportSales}
+            disabled={loading || exporting || pending}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -779,7 +631,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             }}
             title="Export Sales Invoices, Patient Returns, and Net Summary to Excel"
           >
-            <Download size={16} /> Export Excel
+            <Download size={16} /> {exporting ? 'Exporting…' : 'Export Excel'}
           </button>
 
           {/* Multi-Item Patient Return Action Button */}
@@ -848,6 +700,11 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
         </div>
       )}
 
+      {failure && <div role="alert" style={{padding: 12, marginBottom: 12}}>
+        {failure} <button className="btn btn-secondary" onClick={fetchSalesData}>Retry</button>
+      </div>}
+      {pending && <div role="status" style={{padding: 8}}>{report ? 'Refreshing saved figures…' : 'Loading sales report…'}</div>}
+      {report && <>
       {/* 4-Metric Financial Cards (Gross, Returns, Net Sales, Received) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
         {/* 1. Gross Sales */}
@@ -860,7 +717,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             ₹{grossSalesVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-            {activeInvoices.length} bills in {getDateRangeForPeriod(period, customStartDate, customEndDate).label.toLowerCase()}
+            {activeCount} bills in {getDateRangeForPeriod(period, customStartDate, customEndDate).label.toLowerCase()}
           </div>
         </div>
 
@@ -875,7 +732,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
             <span style={{ background: 'rgba(244, 63, 94, 0.1)', color: '#e11d48', padding: '0.1rem 0.4rem', borderRadius: '4px', fontWeight: '600' }}>
-              {groupedReturns.length} return voucher{groupedReturns.length !== 1 ? 's' : ''} ({patientReturns.length} item{patientReturns.length !== 1 ? 's' : ''})
+              {voucherCount} return voucher{voucherCount !== 1 ? 's' : ''} ({returnCount} item{returnCount !== 1 ? 's' : ''})
             </span>
             <span>deducted from revenue</span>
           </div>
@@ -1106,6 +963,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
         </div>
       </div>
 
+      </>}
       {/* Period Filter & Navigation Bar */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginBottom: '1.2rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem' }}>
@@ -1195,7 +1053,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   transition: 'all 0.15s ease'
                 }}
               >
-                All ({invoices.length})
+                All ({report ? invoiceCount : '…'})
               </button>
               <button
                 type="button"
@@ -1215,7 +1073,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   transition: 'all 0.15s ease'
                 }}
               >
-                <span>🏢</span> B2B ({b2bCount})
+                <span>🏢</span> B2B ({report ? b2bCount : '…'})
               </button>
               <button
                 type="button"
@@ -1235,7 +1093,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   transition: 'all 0.15s ease'
                 }}
               >
-                <span>🛒</span> B2C ({b2cCount})
+                <span>🛒</span> B2C ({report ? b2cCount : '…'})
               </button>
             </div>
           )}
@@ -1291,7 +1149,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             </div>
             <button
               type="button"
-              onClick={() => fetchSalesData('CUSTOM', customStartDate, customEndDate)}
+              onClick={() => fetchSalesData()}
               style={{
                 padding: '0.4rem 0.9rem',
                 background: 'var(--brand-teal)',
@@ -1312,7 +1170,6 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   const nowStr = getLocalDateString();
                   setCustomStartDate(nowStr);
                   setCustomEndDate(nowStr);
-                  fetchSalesData('CUSTOM', nowStr, nowStr);
                 }}
                 style={{
                   padding: '0.4rem 0.7rem',
@@ -1361,7 +1218,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             fontSize: '0.78rem',
             fontWeight: '700'
           }}>
-            {invoices.length}
+            {report ? invoiceCount : '…'}
           </span>
         </button>
 
@@ -1393,7 +1250,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             fontSize: '0.78rem',
             fontWeight: '700'
           }}>
-            {groupedReturns.length} voucher{groupedReturns.length !== 1 ? 's' : ''} | −₹{totalReturnsVal.toFixed(2)}
+            {report ? `${voucherCount} voucher${voucherCount !== 1 ? 's' : ''} | −₹${totalReturnsVal.toFixed(2)}` : '…'}
           </span>
         </button>
       </div>
@@ -1401,11 +1258,11 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
       {/* TAB 1: Invoices List Table */}
       {activeTab === 'INVOICES' && (
         <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '12px', overflow: 'hidden' }}>
-          {loading ? (
+          {failure ? null : loading ? (
             <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
               Loading sales bills...
             </div>
-          ) : filteredInvoices.length === 0 ? (
+          ) : report!.invoiceMatches === 0 ? (
             <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
               <FileText size={40} style={{ opacity: 0.3, marginBottom: '0.8rem' }} />
               <p style={{ margin: 0, fontWeight: '600', fontSize: '1rem' }}>No sales invoices found for this period.</p>
@@ -1428,7 +1285,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   </tr>
                 </thead>
                 <tbody>
-                  {paginatedInvoices.map(inv => (
+                  {invoices.map(inv => (
                     <tr key={inv.id} style={{ borderBottom: '1px solid var(--border-color)', whiteSpace: 'nowrap' }}>
                       <td style={{ padding: '0.5rem 0.9rem', fontWeight: '700', color: 'var(--brand-teal)', whiteSpace: 'nowrap' }}>
                         {inv.invoiceNumber}
@@ -1638,10 +1495,10 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                 </tbody>
               </table>
               <PaginationBar
-                currentPage={invoicePage}
-                totalItems={filteredInvoices.length}
+                currentPage={page}
+                totalItems={report!.invoiceMatches}
                 pageSize={BILLS_PER_PAGE}
-                onPageChange={setInvoicePage}
+                onPageChange={setPage}
                 itemLabel="bills"
               />
             </div>
@@ -1684,11 +1541,11 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
             </button>
           </div>
 
-          {loading ? (
+          {failure ? null : loading ? (
             <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
               Loading patient returns...
             </div>
-          ) : filteredGroupedReturns.length === 0 ? (
+          ) : report!.returnMatches === 0 ? (
             <div style={{ padding: '3.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
               <RotateCcw size={42} style={{ opacity: 0.3, marginBottom: '0.8rem', color: '#e11d48' }} />
               <p style={{ margin: 0, fontWeight: '600', fontSize: '1.05rem' }}>No patient returns recorded in this period.</p>
@@ -1710,8 +1567,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredGroupedReturns
-                    .slice((returnsPage - 1) * BILLS_PER_PAGE, returnsPage * BILLS_PER_PAGE)
+                  {groupedReturns
                     .map(grp => {
                     const isExpanded = !!expandedVouchers[grp.voucherNumber];
                     const itemsCount = grp.items.length;
@@ -1985,10 +1841,10 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
                 </tbody>
               </table>
               <PaginationBar
-                currentPage={returnsPage}
-                totalItems={filteredGroupedReturns.length}
+                currentPage={page}
+                totalItems={report!.returnMatches}
                 pageSize={BILLS_PER_PAGE}
-                onPageChange={setReturnsPage}
+                onPageChange={setPage}
                 itemLabel="return vouchers"
               />
             </div>
