@@ -11,6 +11,50 @@ const router = Router();
 router.use(requireAuth);
 router.use(requireCompany);
 
+// Catalog summaries only. Billing and inventory clients still use the batch-rich list below.
+router.get('/catalog', async (req: CompanyScopedRequest, res: Response) => {
+  const companyId = req.company!.id;
+  const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const page = Math.max(1, Math.min(100000000, Number.parseInt(String(req.query.page), 10) || 1));
+  const limit = Math.max(1, Math.min(500, Number.parseInt(String(req.query.limit), 10) || 50));
+  const alerts = req.query.alerts === '1';
+  try {
+    // One snapshot for the counts and rows, including medicines with no batches.
+    // Match literal search text (including % and _) before applying the page boundary.
+    const [result] = await prisma.$queryRaw<{ total: number; alertCount: number; items: unknown[] }[]>`
+      WITH medicines AS (
+        SELECT i.id, i.name, i.sku, i.generic_name AS "genericName", i.manufacturer,
+          i.hsn_code AS "hsnCode", i.gst_rate AS "gstRate", i.unit,
+          i.conversion_factor AS "conversionFactor", i.min_stock_level AS "minStockLevel",
+          COALESCE(SUM(b.current_stock), 0) AS "totalStock",
+          COUNT(*) FILTER (WHERE b.current_stock > 0) AS "activeBatchesCount",
+          COALESCE(SUM(b.current_stock), 0) <=
+            (CASE WHEN i.min_stock_level > 0 THEN i.min_stock_level ELSE 10 END)::bigint
+              * GREATEST(i.conversion_factor, 1) AS low
+        FROM items i LEFT JOIN batches b ON b.item_id = i.id AND b.company_id = i.company_id
+        WHERE i.company_id = ${companyId} AND (
+          ${search}::text = '' OR strpos(lower(i.name), lower(${search})) > 0
+          OR strpos(lower(i.generic_name), lower(${search})) > 0
+          OR strpos(lower(i.sku), lower(${search})) > 0
+          OR strpos(lower(i.manufacturer), lower(${search})) > 0
+        )
+        GROUP BY i.id
+      )
+      SELECT COUNT(*)::int AS total, (COUNT(*) FILTER (WHERE low))::int AS "alertCount",
+        COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM (
+          SELECT * FROM medicines WHERE NOT ${alerts} OR low
+          ORDER BY name, id LIMIT ${limit} OFFSET ${(page - 1) * limit}
+        ) p), '[]'::json) AS items
+      FROM medicines
+    `;
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(result);
+  } catch (error) {
+    console.error('Catalog query failed:', error);
+    res.status(500).json({ error: 'Failed to load the medicine catalog' });
+  }
+});
+
 /**
  * GET /items
  * List items with optional search (name, genericName, sku) and pagination
