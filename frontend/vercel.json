@@ -1,15 +1,13 @@
 {
   "version": 2,
-  "regions": ["sin1"],
-  "functions": { "api/gateway.js": { "maxDuration": 60 } },
-  "headers": [
-    {
-      "source": "/trade-api/:path*",
-      "regions": ["sin1"],
-  "functions": { "api/gateway.js": { "maxDuration": 60 } },
-  "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
-    }
+  "regions": [
+    "sin1"
   ],
+  "functions": {
+    "api/gateway.js": {
+      "maxDuration": 60
+    }
+  },
   "rewrites": [
     {
       "source": "/trade-api/:path*",
