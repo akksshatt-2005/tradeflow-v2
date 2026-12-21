@@ -1,3 +1,4 @@
+import { purchaseReport } from './purchaseReport.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -168,6 +169,7 @@ const router = Router();
 // Require auth and company access
 router.use(requireAuth);
 router.use(requireCompany);
+router.get('/report', purchaseReport);
 
 /**
  * GET /purchases
