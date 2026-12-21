@@ -228,12 +228,15 @@ router.get('/manufacturer-stock', async (req: CompanyScopedRequest, res: Respons
       grandTotalMedicines += 1;
 
       let itemUnits = 0;
+      let packCount = 0;
       let itemCost = 0;
       let itemRetail = 0;
       const batchList: any[] = [];
 
       for (const b of item.batches) {
+        const factor = Math.max(1, b.conversionFactor ?? item.conversionFactor);
         const units = b.currentStock;
+        packCount += units / factor;
         const strips = Math.floor(units / factor);
         const loose = units % factor;
         const ptr = Number(b.ptr) || 0;
@@ -270,7 +273,7 @@ router.get('/manufacturer-stock', async (req: CompanyScopedRequest, res: Respons
       }
 
       mfgData.totalUnits += itemUnits;
-      mfgData.totalStrips += Math.round((itemUnits / factor) * 10) / 10;
+      mfgData.totalStrips += packCount;
       mfgData.stockValueCost += itemCost;
       mfgData.stockValueRetail += itemRetail;
 
@@ -286,7 +289,7 @@ router.get('/manufacturer-stock', async (req: CompanyScopedRequest, res: Respons
         unit: item.unit,
         conversionFactor: factor,
         totalUnits: itemUnits,
-        totalStrips: Math.round((itemUnits / factor) * 10) / 10,
+        totalStrips: Math.round(packCount * 10) / 10,
         stockValueCost: Math.round(itemCost * 100) / 100,
         stockValueRetail: Math.round(itemRetail * 100) / 100,
         batches: batchList
@@ -507,7 +510,7 @@ router.get('/calculate', async (req: CompanyScopedRequest, res: Response) => {
     // Process all sales items
     for (const inv of invoices) {
       for (const invItem of inv.items) {
-        const factor = invItem.item.conversionFactor || 1;
+        const factor = invItem.batch?.conversionFactor ?? invItem.item.conversionFactor ?? 1;
         const bId = invItem.batchId;
         const b = invItem.batch;
         const itm = invItem.item;
@@ -569,7 +572,7 @@ router.get('/calculate', async (req: CompanyScopedRequest, res: Response) => {
       if (!batchAggMap.has(bId) && retUnits > 0) {
         const b = batchMap.get(bId);
         if (b) {
-          const factor = b.item?.conversionFactor || 1;
+          const factor = b.conversionFactor ?? b.item?.conversionFactor ?? 1;
           const rawPtr = Number(b.ptr || 0);
           const ptr = rawPtr > 0 ? rawPtr : (Number(b.pts || 0) > 0 ? Number(b.pts) : 0);
           const mrp = Number(b.mrp || 0);

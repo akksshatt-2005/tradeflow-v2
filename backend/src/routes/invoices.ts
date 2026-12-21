@@ -325,8 +325,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
           },
           items: {
             include: {
-              item: { select: { id: true, name: true, genericName: true, sku: true, unit: true, hsnCode: true } },
-              batch: { select: { id: true, batchNumber: true, expiryDate: true, mrp: true } }
+              item: { select: { conversionFactor: true, id: true, name: true, genericName: true, sku: true, unit: true, hsnCode: true } },
+              batch: { select: { conversionFactor: true, id: true, batchNumber: true, expiryDate: true, mrp: true } }
             }
           }
         }
@@ -411,7 +411,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
           sku: i.item.sku,
           unit: i.item.unit,
           hsnCode: i.item.hsnCode,
-          pack: i.pack || '10 TAB',
+          conversionFactor: i.batch?.conversionFactor ?? i.item.conversionFactor,
+          pack: i.pack || `${i.batch?.conversionFactor ?? i.item.conversionFactor} TAB`,
           batchId: i.batchId,
           batchNumber: i.batchNumber,
           expiryDate: i.expiryDate.toISOString(),
@@ -617,7 +618,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       validatedItems.push({
         itemId: batch.itemId,
         batchId: batch.id,
-        pack: rawItem.pack || (factor > 1 ? `${factor} TAB` : '10 TAB'),
+        pack: rawItem.pack || (factor > 1 ? `${factor} TAB` : batch.item.unit),
         batchNumber: batch.batchNumber,
         expiryDate: batch.expiryDate,
         strips,
@@ -1026,7 +1027,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
         batchId: batch.id,
         batchNumber: batch.batchNumber,
         expiryDate: batch.expiryDate,
-        pack: rawItem.pack || (factor > 1 ? `${factor} TAB` : '10 TAB'),
+        pack: rawItem.pack || (factor > 1 ? `${factor} TAB` : batch.item.unit),
         strips,
         looseQty,
         quantity: qty,

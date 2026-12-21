@@ -16,13 +16,11 @@ export function parsePackingString(packStr?: string | null, defaultUnit = 'STRIP
   const clean = packStr.trim().toUpperCase();
 
   // Case 1: 1*10 or 1X10 or 1*15 or 1*4 or 1*5 or 10*10 or 1*1
-  const multMatch = clean.match(/^(\d+)\s*[\*xX]\s*(\d+)(?:\s*([A-Z]+))?/);
+  const multMatch = clean.match(/^(\d+)\s*[*xX×]\s*(\d+)(?:\s*([A-Z]+))?/);
   if (multMatch) {
-    const num1 = parseInt(multMatch[1]) || 1;
-    const num2 = parseInt(multMatch[2]) || 1;
+    const factor = parseInt(multMatch[2]) || 1;
     // Standard format: 1*10 -> 10 tabs per strip
     // If format is 10*10 -> 10 tabs per strip (or 100 if box)
-    const factor = num1 === 1 ? num2 : num2;
     let unit = multMatch[3] || defaultUnit;
     if (!multMatch[3]) {
       unit = factor === 1 ? 'BOTTLE' : 'STRIP';
@@ -162,6 +160,27 @@ export function safeParseExpiryDate(rawExpiry: any): Date {
   const defaultExp = new Date();
   defaultExp.setFullYear(defaultExp.getFullYear() + 2);
   return defaultExp;
+}
+
+function isValidPack(pack: unknown, factor: number, parsed: number) {
+  if (!Number.isSafeInteger(factor) || factor < 1 || factor > 2147483647) return false;
+  if (pack == null) return true;
+  const label = String(pack).trim();
+  if (!label) return false;
+  // Existing labels can include a box count. Quantities always refer to strips.
+  if (/^\d/.test(label)) {
+    return /^(?:[1-9]\d*\s*[*xX×]\s*)?[1-9]\d*(?:\s*[A-Za-z]+|\s*\([^)]+\)|'[sS])?$/.test(label) && parsed === factor;
+  }
+  return parsed === factor;
+}
+
+class PackConflict extends Error {}
+
+function checkBatchPack(batch: {batchNumber:string; conversionFactor:number|null; item:{conversionFactor:number}}, incoming:number) {
+  const stored = batch.conversionFactor ?? batch.item.conversionFactor;
+  if (stored !== incoming) {
+    throw new PackConflict(`Batch ${batch.batchNumber} already uses 1×${stored}. Select the correct batch or enter a new batch for 1×${incoming}.`);
+  }
 }
 
 const router = Router();
@@ -426,9 +445,13 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       const packStr = (rawItem.pack || itemRecord?.name || medName || '').trim();
       const parsedPack = parsePackingString(packStr, defaultUnit, defaultFactor);
       const factor = rawItem.conversionFactor
-        ? Math.max(1, parseInt(rawItem.conversionFactor))
+        ? Number(rawItem.conversionFactor)
         : (rawItem.pack ? parsedPack.conversionFactor : (itemRecord?.conversionFactor || parsedPack.conversionFactor));
 
+      if (!isValidPack(rawItem.pack, factor, parsedPack.conversionFactor)) {
+        res.status(400).json({error: `Check the pack size for batch ${rawItem.batchNumber}.`});
+        return;
+      }
       const parsedQty = parsePharmaQuantity(rawItem.quantity, factor);
       const parsedFree = parsePharmaQuantity(rawItem.freeQuantity, factor);
 
@@ -441,7 +464,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       const mrp = parseFloat(rawItem.mrp) || ptr;
       const pts = parseFloat(rawItem.pts) || mrp;
       const discountPct = Math.max(0, Math.min(100, parseFloat(rawItem.discountPercent) || 0));
-      const gstRate = parseFloat(rawItem.gstRate) || 5.0;
+      const gstRate = Number.isFinite(parseFloat(rawItem.gstRate)) ? parseFloat(rawItem.gstRate) : 5.0;
 
       const lineGross = parsedQty.decimalPacks * ptr;
       const lineDisc = (lineGross * discountPct) / 100;
@@ -606,7 +629,8 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
         const totalUnitsInward = item.quantity + item.freeQuantity;
 
         // Check if batch exists
-        let batch = await tx.batch.findUnique({
+        const existingBatch = await tx.batch.findUnique({
+          include: { item: { select: { conversionFactor: true } } },
           where: {
             companyId_itemId_batchNumber: {
               companyId,
@@ -616,17 +640,19 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
           }
         });
 
-        if (batch) {
+        let batch;
+        if (existingBatch) {
+          checkBatchPack(existingBatch, item.conversionFactor);
           // Increment stock on existing batch
           batch = await tx.batch.update({
-            where: { id: batch.id },
+            where: { id: existingBatch.id },
             data: {
               currentStock: { increment: totalUnitsInward },
               ptr: item.purchaseRate,
               mrp: item.mrp,
               pts: item.pts,
               expiryDate: item.expiryDate,
-              conversionFactor: item.conversionFactor
+              conversionFactor: existingBatch.conversionFactor ?? item.conversionFactor
             }
           });
         } else {
@@ -731,6 +757,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       message: 'Purchase bill recorded and stock inwarded successfully'
     });
   } catch (error: any) {
+    if (error instanceof PackConflict) { res.status(409).json({error:error.message}); return; }
     console.error('Error creating purchase bill:', error);
     res.status(500).json({ error: error.message || 'Failed to record purchase bill' });
   }
@@ -828,9 +855,13 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       const packStr = (rawItem.pack || itemRecord?.name || medName || '').trim();
       const parsedPack = parsePackingString(packStr, defaultUnit, defaultFactor);
       const factor = rawItem.conversionFactor
-        ? Math.max(1, parseInt(rawItem.conversionFactor))
+        ? Number(rawItem.conversionFactor)
         : (rawItem.pack ? parsedPack.conversionFactor : (itemRecord?.conversionFactor || parsedPack.conversionFactor));
 
+      if (!isValidPack(rawItem.pack, factor, parsedPack.conversionFactor)) {
+        res.status(400).json({error: `Check the pack size for batch ${rawItem.batchNumber}.`});
+        return;
+      }
       const parsedQty = parsePharmaQuantity(rawItem.quantity, factor);
       const parsedFree = parsePharmaQuantity(rawItem.freeQuantity, factor);
 
@@ -842,7 +873,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       const purchaseRate = parseFloat(rawItem.purchaseRate || rawItem.unitPrice || rawItem.rate || rawItem.ptr) || 0;
       const mrp = parseFloat(rawItem.mrp) || purchaseRate;
       const discountPct = Math.max(0, Math.min(100, parseFloat(rawItem.discountPercent) || 0));
-      const gstRate = parseFloat(rawItem.gstRate) || 5.0;
+      const gstRate = Number.isFinite(parseFloat(rawItem.gstRate)) ? parseFloat(rawItem.gstRate) : 5.0;
 
       const gross = parsedQty.decimalPacks * purchaseRate;
       const discount = (gross * discountPct) / 100;
@@ -929,7 +960,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       const netReduction = oldInwardUnits - newInwardUnits;
 
       if (netReduction > 0 && oldBatch.currentStock < netReduction) {
-        const factor = oldBatch.item?.conversionFactor || 1;
+        const factor = oldBatch.conversionFactor ?? oldBatch.item?.conversionFactor ?? 1;
         const availableStrips = Math.floor(oldBatch.currentStock / factor);
         const reductionStrips = Math.floor(netReduction / factor);
         res.status(400).json({
@@ -1069,6 +1100,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
 
         // Upsert Batch
         const existingBatch = await tx.batch.findUnique({
+          include: { item: { select: { conversionFactor: true } } },
           where: {
             companyId_itemId_batchNumber: {
               companyId,
@@ -1078,8 +1110,9 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
           }
         });
 
-        let batch: any;
+        let batch;
         if (existingBatch) {
+          checkBatchPack(existingBatch, item.conversionFactor);
           batch = await tx.batch.update({
             where: { id: existingBatch.id },
             data: {
@@ -1088,7 +1121,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
               mrp: item.mrp,
               ptr: item.purchaseRate,
               pts: item.pts,
-              conversionFactor: item.conversionFactor
+              conversionFactor: existingBatch.conversionFactor ?? item.conversionFactor
             }
           });
         } else {
@@ -1250,6 +1283,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       message: 'Purchase bill updated and stock adjusted successfully'
     });
   } catch (error: any) {
+    if (error instanceof PackConflict) { res.status(409).json({error:error.message}); return; }
     console.error('Error updating purchase bill:', error);
     res.status(500).json({ error: error.message || 'Failed to update purchase bill' });
   }
@@ -1320,7 +1354,7 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
           hsnCode: i.item.hsnCode,
           unit: i.item.unit,
           pack: i.pack,
-          conversionFactor: i.batch?.conversionFactor ?? i.item.conversionFactor,
+          conversionFactor: parsePackingString(i.pack ?? '', i.item.unit, i.batch?.conversionFactor ?? i.item.conversionFactor).conversionFactor,
           batchNumber: i.batchNumber,
           expiryDate: i.expiryDate.toISOString(),
           quantity: i.quantity,
@@ -1551,7 +1585,7 @@ async function cancelPurchaseBill(purchase: any, companyId: string, userId: stri
         include: { invoice: true }
       });
 
-      const factor = batch.item?.conversionFactor || 1;
+      const factor = batch.conversionFactor ?? batch.item?.conversionFactor ?? 1;
       const availableStrips = Math.floor(batch.currentStock / factor);
       const inwardStrips = Math.floor(totalInwardUnits / factor);
       const medName = batch.item?.name || 'Medicine';

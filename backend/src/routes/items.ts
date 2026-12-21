@@ -28,9 +28,10 @@ router.get('/catalog', async (req: CompanyScopedRequest, res: Response) => {
           i.conversion_factor AS "conversionFactor", i.min_stock_level AS "minStockLevel",
           COALESCE(SUM(b.current_stock), 0) AS "totalStock",
           COUNT(*) FILTER (WHERE b.current_stock > 0) AS "activeBatchesCount",
-          COALESCE(SUM(b.current_stock), 0) <=
-            (CASE WHEN i.min_stock_level > 0 THEN i.min_stock_level ELSE 10 END)::bigint
-              * GREATEST(i.conversion_factor, 1) AS low
+          array_agg(DISTINCT COALESCE(b.conversion_factor,i.conversion_factor)) AS "packSizes",
+          ROUND(COALESCE(SUM(b.current_stock::numeric / GREATEST(COALESCE(b.conversion_factor,i.conversion_factor),1)),0),10) AS "stockPacks",
+          ROUND(COALESCE(SUM(b.current_stock::numeric / GREATEST(COALESCE(b.conversion_factor,i.conversion_factor),1)),0),10)
+            <= CASE WHEN i.min_stock_level > 0 THEN i.min_stock_level ELSE 10 END AS low
         FROM items i LEFT JOIN batches b ON b.item_id = i.id AND b.company_id = i.company_id
         WHERE i.company_id = ${companyId} AND (
           ${search}::text = '' OR strpos(lower(i.name), lower(${search})) > 0
@@ -234,7 +235,7 @@ router.post('/', idempotencyMiddleware, async (req: CompanyScopedRequest, res: R
             mrp: mrpVal,
             ptr: ptrVal,
             pts: ptsVal,
-            currentStock: totalInitialStock
+            currentStock: totalInitialStock, conversionFactor: item.conversionFactor
           }
         });
 
@@ -478,6 +479,18 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       return;
     }
 
+    const packs = await prisma.batch.findMany({where:{companyId,itemId:id},select:{conversionFactor:true}});
+    const sizes = new Set(packs.map(b=>b.conversionFactor ?? existing.conversionFactor));
+    if (conversionFactor !== undefined && Number(conversionFactor) !== existing.conversionFactor &&
+        packs.some(b=>b.conversionFactor === null)) {
+      res.status(409).json({error:'Older batches depend on the original pack. Set the new size on a new batch instead.'});
+      return;
+    }
+    if (adjustedStock != null && (sizes.size > 1 || (sizes.size && !sizes.has(existing.conversionFactor)))) {
+      res.status(409).json({error:'Adjust stock on the individual batch for this medicine.'});
+      return;
+    }
+
     const updated = await prisma.item.update({
       where: { id },
       data: {
@@ -612,7 +625,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
             mrp: 100,
             ptr: 70,
             pts: 100,
-            currentStock: newStock
+            currentStock: newStock, conversionFactor: updated.conversionFactor
           }
         });
         await prisma.stockLedger.create({
@@ -724,7 +737,7 @@ router.post('/:itemId/batches', idempotencyMiddleware, async (req: CompanyScoped
           ptr: numPtr,
           pts: numPts,
           currentStock: initialStock,
-          conversionFactor: parsedBatchFactor
+          conversionFactor: parsedBatchFactor ?? item.conversionFactor
         }
       });
 
@@ -853,6 +866,11 @@ router.put('/:itemId/batches/:batchId', idempotencyMiddleware, async (req: Compa
           : null)
       : existingBatch.conversionFactor;
 
+    const originalFactor = existingBatch.conversionFactor ?? existingBatch.item.conversionFactor;
+    if (batchConversionFactor !== undefined && Number(batchConversionFactor) !== originalFactor) {
+      res.status(409).json({error:'An existing batch cannot change pack size. Create a new batch instead.'});
+      return;
+    }
     const diff = updatedStock - existingBatch.currentStock;
 
     const result = await prisma.$transaction(async (tx) => {

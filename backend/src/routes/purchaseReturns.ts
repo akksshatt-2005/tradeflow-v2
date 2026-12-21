@@ -212,6 +212,14 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
   }
 });
 
+function returnedUnits(raw: { strips?: string; looseQty?: string; quantity?: string; qty?: string }, factor: number) {
+  const strips = Math.max(0, parseInt(raw.strips || '') || 0);
+  const looseQty = Math.max(0, parseInt(raw.looseQty || '') || 0);
+  if (strips || looseQty) return { strips, looseQty, totalUnits: strips * factor + looseQty };
+  const totalUnits = Math.max(0, parseInt(raw.quantity || raw.qty || '') || 0);
+  return { strips: Math.floor(totalUnits / factor), looseQty: totalUnits % factor, totalUnits };
+}
+
 /**
  * POST /purchase-returns
  * Create a new multi-item Supplier Return / Credit Note (CN)
@@ -291,11 +299,12 @@ router.post('/', idempotencyMiddleware, async (req: CompanyScopedRequest, res: R
         return;
       }
 
-      const factor = batch.item.conversionFactor || 1;
-      const strips = Math.max(0, parseInt(raw.strips) || 0);
-      const looseQty = Math.max(0, parseInt(raw.looseQty) || 0);
-      const fallbackQty = Math.max(0, parseInt(raw.quantity) || parseInt(raw.qty) || 0);
-      const totalUnits = (strips * factor) + looseQty + (strips === 0 && looseQty === 0 ? fallbackQty : 0);
+      const factor = batch.conversionFactor ?? batch.item.conversionFactor ?? 1;
+      const { strips, looseQty, totalUnits } = returnedUnits(raw, factor);
+      if (raw.quantity != null && Number(raw.quantity) !== totalUnits) {
+        res.status(409).json({ error: `Check the returned units for batch ${batch.batchNumber} (1×${factor}).` });
+        return;
+      }
 
       if (totalUnits <= 0) {
         res.status(400).json({ error: `Please specify returned quantity for ${batch.item.name}` });
@@ -523,10 +532,12 @@ router.put('/:id', async (req: CompanyScopedRequest, res: Response) => {
         return;
       }
 
-      const factor = batch.item.conversionFactor || 1;
-      const strips = Math.max(0, parseInt(raw.strips) || 0);
-      const looseQty = Math.max(0, parseInt(raw.looseQty) || 0);
-      const totalUnits = (strips * factor) + looseQty;
+      const factor = batch.conversionFactor ?? batch.item.conversionFactor ?? 1;
+      const { strips, looseQty, totalUnits } = returnedUnits(raw, factor);
+      if (raw.quantity != null && Number(raw.quantity) !== totalUnits) {
+        res.status(409).json({ error: `Check the returned units for batch ${batch.batchNumber} (1×${factor}).` });
+        return;
+      }
 
       if (totalUnits <= 0) {
         res.status(400).json({ error: `Please specify returned strips or loose units for ${batch.item.name}` });
