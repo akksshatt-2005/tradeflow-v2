@@ -4,7 +4,9 @@ import ErrorBoundary from './components/ErrorBoundary';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
 import SelectCompany from './pages/SelectCompany';
-const Dashboard = React.lazy(() => import('./pages/Dashboard'));
+// Include the dashboard shell in the entry bundle so a deployment during
+// session restoration cannot strand the tab on a removed dashboard chunk.
+import Dashboard from './pages/Dashboard';
 const SuperAdminPortal = React.lazy(() => import('./pages/SuperAdminPortal'));
 
 function MainApp() {
