@@ -13,8 +13,36 @@
 
 const configuredApi = import.meta.env.VITE_API_URL?.replace(/\/$/, '') ||
   (import.meta.env.DEV ? 'http://localhost:5001' : 'https://tradeflow-v2-1.onrender.com');
-export const API_BASE_URL = import.meta.env.PROD && configuredApi === 'https://tradeflow-v2-1.onrender.com'
+const preferredApi = import.meta.env.PROD && configuredApi === 'https://tradeflow-v2-1.onrender.com'
   ? '/trade-api' : configuredApi;
+
+export let API_BASE_URL = preferredApi;
+
+// Only probe read-only endpoints when selecting a route. Never race a rotating
+// refresh token or a billing operation across the gateway and the direct API.
+export async function waitForDatabase(signal: AbortSignal) {
+  const routes = [...new Set([preferredApi, configuredApi])];
+  const deadline = Date.now() + 90000;
+  for (let attempt = 0; Date.now() < deadline; attempt++) {
+    signal.throwIfAborted();
+    const base = routes[attempt % routes.length];
+    try {
+      const res = await fetch(base + '/health/db', {
+        cache: 'no-store',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(Math.min(8000, Math.max(1, deadline - Date.now())))])
+      });
+      if (res.ok && (await res.json()).database === 'connected') {
+        signal.throwIfAborted();
+        API_BASE_URL = base;
+        return;
+      }
+    } catch {
+      signal.throwIfAborted();
+    }
+    await new Promise(resolve => setTimeout(resolve, Math.min(1000 * (attempt + 1), 4000)));
+  }
+  throw new Error('Database is still waking up');
+}
 
 // Token state in memory
 let inMemoryAccessToken: string | null = null;
@@ -175,38 +203,40 @@ async function refreshAccessToken(): Promise<string | null> {
     return refreshPromise;
   }
 
-  const refreshToken = getStoredRefreshToken();
-  if (!refreshToken) {
-    return null;
-  }
+  refreshPromise = restoreSession(AbortSignal.timeout(60000))
+    .then(data => data?.accessToken ?? null)
+    .finally(() => { refreshPromise = null; });
+  return refreshPromise;
+}
 
-  refreshPromise = (async () => {
+// Startup and background renewal must serialize the same single-use token.
+export async function restoreSession(signal: AbortSignal) {
+  const rotate = async () => {
+    signal.throwIfAborted();
+    const refreshToken = getStoredRefreshToken();
+    if (!refreshToken) return null;
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(20000), body: JSON.stringify({ refreshToken })
+      const data = await apiRequest('/auth/refresh', {
+        method: 'POST', body: JSON.stringify({ refreshToken }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(45000)])
       });
-
-      if (!response.ok) {
-        if (![401, 403].includes(response.status) || !response.headers.get('content-type')?.includes('application/json')) {
-          throw new Error('Cannot reconnect to TradeFlow. Please retry.');
-        }
-        setAccessToken(null);
+      if (!data?.refreshToken || !data.accessToken || !data.user?.id) throw new Error('Invalid session response');
+      if (refreshToken !== getStoredRefreshToken()) throw new Error('Session changed');
+      setStoredRefreshToken(data.refreshToken);
+      setAccessToken(data.accessToken);
+      return data;
+    } catch (err: any) {
+      if ((err.status === 401 || err.status === 403) && refreshToken === getStoredRefreshToken()) {
         setStoredRefreshToken(null);
+        setAccessToken(null);
         return null;
       }
-
-      const data = await response.json();
-      setAccessToken(data.accessToken);
-      setStoredRefreshToken(data.refreshToken);
-      return data.accessToken;
-    } finally {
-      refreshPromise = null;
+      throw err;
     }
-  })();
-
-  return refreshPromise;
+  };
+  return navigator.locks
+    ? navigator.locks.request('tradeflow-session', { signal }, rotate)
+    : rotate();
 }
 
 export interface RequestOptions extends RequestInit {

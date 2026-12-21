@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import api, { setAccessToken, setStoredRefreshToken, getStoredRefreshToken, prewarmServer } from '../api/client';
+import api, { setAccessToken, setStoredRefreshToken, getStoredRefreshToken, prewarmServer, waitForDatabase, restoreSession } from '../api/client';
 
 export interface User {
   id: string;
@@ -39,6 +39,9 @@ interface AuthContextType {
   activeCompany: Company | null;
   loading: boolean;
   connectionFailed: boolean;
+  connectionStep: string;
+  reconnect: () => void;
+  showLogin: () => void;
   login: (username: string, password: string) => Promise<void>;
   signup: (username: string, password: string) => Promise<void>;
   selectCompany: (company: Company) => void;
@@ -60,6 +63,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [activeCompany, setActiveCompany] = useState<Company | null>(null);
   const [connectionFailed, setConnectionFailed] = useState(false);
+  const [connectionStep, setConnectionStep] = useState('Checking the server and database…');
+  const [attempt, setAttempt] = useState(0);
+  const [manualLogin, setManualLogin] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Pre-warm server on load (Rule F1)
@@ -67,24 +73,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!getStoredRefreshToken()) prewarmServer();
   }, []);
 
-  // Check existing session on mount
   useEffect(() => {
+    if (manualLogin || !getStoredRefreshToken()) {
+      setLoading(false);
+      setConnectionFailed(false);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setConnectionFailed(false);
+    setConnectionStep('Checking the server and database…');
+
     const initSession = async () => {
-      const refreshToken = getStoredRefreshToken();
-      if (!refreshToken) {
-        setLoading(false);
-        return;
-      }
-
       try {
-        const signal = AbortSignal.timeout(20000);
-        const refreshData = await api.post('/auth/refresh', { refreshToken }, { signal });
-        setAccessToken(refreshData.accessToken);
-        setStoredRefreshToken(refreshData.refreshToken);
-
-
-        // Fetch fresh companies
-        const compData = await api.get('/companies/mine', { signal, isRetry: true });
+        await waitForDatabase(signal);
+        signal.throwIfAborted();
+        setConnectionStep('Restoring your session…');
+        const refreshData = await restoreSession(signal);
+        if (!refreshData || signal.aborted) return;
+        setConnectionStep('Loading your companies…');
+        const compData = await api.get('/companies/mine', {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]), isRetry: true
+        });
+        signal.throwIfAborted();
+        if (!Array.isArray(compData?.companies)) throw new Error('Invalid company response');
         setUser(refreshData.user);
         const userComps: Company[] = compData.companies || [];
         setCompanies(userComps);
@@ -111,18 +124,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           localStorage.setItem(getCompanyStorageKey(refreshData.user.id), JSON.stringify(userComps[0]));
         }
       } catch (err: any) {
+        if (signal.aborted) return;
         setAccessToken(null);
-        if (err.status === 401 || err.status === 403) {
-          setStoredRefreshToken(null);
-        } else {
+        if (err.status !== 401 && err.status !== 403) {
           setConnectionFailed(true);
         }
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setLoading(false);
       }
     };
 
     initSession();
+    return () => controller.abort();
+  }, [attempt, manualLogin]);
+
+  useEffect(() => {
+    if (!connectionFailed) return;
+    const retry = () => setAttempt(n => n + 1);
+    const timer = window.setTimeout(retry, 10000);
+    window.addEventListener('online', retry);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [connectionFailed]);
+
+  useEffect(() => {
 
     // Listen to unauthorized event
     const handleUnauthorized = () => {
@@ -260,6 +287,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         activeCompany,
         loading,
         connectionFailed,
+        connectionStep,
+        reconnect: () => setAttempt(n => n + 1),
+        showLogin: () => setManualLogin(true),
         login,
         signup,
         selectCompany,
