@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
 import { getLocalDateString } from '../utils/dateUtils';
-import * as XLSX from 'xlsx';
+
 
 import NewPurchase from './NewPurchase';
 import PaginationBar from '../components/PaginationBar';
@@ -106,30 +106,16 @@ interface PurchasesProps {
 
 export default function Purchases({ initialShowNewPurchase = false }: PurchasesProps = {}) {
   const { activeCompany } = useAuth();
-  const [purchases, setPurchases] = useState<PurchaseBill[]>([]);
-  const [paymentsMade, setPaymentsMade] = useState<PurchasePaymentItem[]>([]);
-  const [paymentsSummary, setPaymentsSummary] = useState<{
-    count: number;
-    totalPaidAmount: number;
-    cashPaid: number;
-    digitalPaid: number;
-  }>({ count: 0, totalPaidAmount: 0, cashPaid: 0, digitalPaid: 0 });
-  const [loading, setLoading] = useState(true);
+  const [mutating, setMutating] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [period, setPeriod] = useState<PeriodOption>('TODAY');
   const [customStartDate, setCustomStartDate] = useState(getLocalDateString());
   const [customEndDate, setCustomEndDate] = useState(getLocalDateString());
   const [activeTab, setActiveTab] = useState<PurchaseTab>('BILLS');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAID' | 'PARTIAL' | 'UNPAID'>('ALL');
   const [search, setSearch] = useState('');
-  const [currentPage, setCurrentPage] = useState(1);
-  const [paymentsPage, setPaymentsPage] = useState(1);
   const BILLS_PER_PAGE = 25;
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setCurrentPage(1);
-    setPaymentsPage(1);
-  }, [search, statusFilter, period, customStartDate, customEndDate, activeTab]);
 
   // View / Creation State (Synced with sidebar vs dashboard routing)
   const [showNewPurchase, setShowNewPurchase] = useState(initialShowNewPurchase);
@@ -173,11 +159,11 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
       return { startDate: todayStr, endDate: todayStr, label: "Today's Purchase (1 Day)" };
     }
     if (p === 'WEEK') {
-      const past7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+      const past7 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
       return { startDate: getLocalDateString(past7), endDate: todayStr, label: '1 Week (Last 7 Days)' };
     }
     if (p === 'MONTH') {
-      const past30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+      const past30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
       return { startDate: getLocalDateString(past30), endDate: todayStr, label: '1 Month (Last 30 Days)' };
     }
     if (p === 'CUSTOM') {
@@ -189,14 +175,6 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
     }
     return { startDate: '', endDate: '', label: 'All Records' };
   };
-
-  useEffect(() => {
-    if (period !== 'CUSTOM') {
-      fetchPurchases(period);
-    } else if (customStartDate && customEndDate) {
-      fetchPurchases('CUSTOM', customStartDate, customEndDate);
-    }
-  }, [activeCompany?.id, statusFilter, period, customStartDate, customEndDate]);
 
   // Keyboard Shortcut: Escape to close viewingPurchase or payment modal
   useEffect(() => {
@@ -213,81 +191,126 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [showPaymentModal, viewingPurchase]);
 
-  const fetchPurchases = async (overridePeriod?: PeriodOption, overrideStart?: string, overrideEnd?: string) => {
-    if (!activeCompany) return;
-    try {
-      setLoading(true);
-      setError(null);
-      const activePeriod = overridePeriod ?? period;
-      const { startDate, endDate } = getDateRangeForPeriod(
-        activePeriod,
-        overrideStart ?? customStartDate,
-        overrideEnd ?? customEndDate
-      );
-      const params = new URLSearchParams({ limit: '1000' });
-      if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (startDate) params.set('startDate', startDate);
-      if (endDate) params.set('endDate', endDate);
-
-      const res = await api.get<{
-        purchases: PurchaseBill[];
-        paymentsMade?: PurchasePaymentItem[];
-        paymentsSummary?: {
-          count: number;
-          totalPaidAmount: number;
-          cashPaid: number;
-          digitalPaid: number;
-        };
-      }>(`/api/purchases?${params.toString()}`, {
-        companyId: activeCompany.id
-      });
-      setPurchases(res.purchases || []);
-      setPaymentsMade(res.paymentsMade || []);
-      setPaymentsSummary(
-        res.paymentsSummary || { count: 0, totalPaidAmount: 0, cashPaid: 0, digitalPaid: 0 }
-      );
-    } catch (err: any) {
-      setError(err.message || 'Failed to load purchase bills');
-    } finally {
-      setLoading(false);
-    }
+  interface Report {
+    purchases: PurchaseBill[];
+    paymentsMade: PurchasePaymentItem[];
+    total: number;
+    summary: {count:number; totalPaidAmount:number; cashPaid:number; digitalPaid:number;
+      billCount:number; activeCount:number; inward:number; outstanding:number};
+  }
+  const {startDate,endDate} = getDateRangeForPeriod(period, customStartDate, customEndDate);
+  const valid = period !== 'CUSTOM' || !!(startDate && endDate && startDate <= endDate);
+  const filters = new URLSearchParams({startDate,endDate,status:statusFilter,tab:activeTab,search}).toString();
+  const scope = activeCompany?.id + '?' + filters;
+  const [cursor,setCursor] = useState({scope,page:1});
+  if (cursor.scope !== scope) setCursor({scope,page:1});
+  const currentPage = cursor.scope === scope ? cursor.page : 1;
+  const setCurrentPage = (page:number) => setCursor({scope,page});
+  const [revision,refresh] = useState(0);
+  const cache = useRef(new Map<string,{time:number;data:Report}>());
+  const key = JSON.stringify([scope,currentPage,revision]);
+  const [result,setResult] = useState<{key:string;data?:Report}>();
+  const fetchPurchases = () => {
+    cache.current.clear();
+    refresh(n=>n+1);
   };
+  const lastSearch = useRef('');
+  useEffect(()=>{
+    if(!activeCompany || !valid) return;
+    const controller = new AbortController();
+    const wait = search && lastSearch.current !== search ? 220 : 0;
+    lastSearch.current = search;
+    const timer = window.setTimeout(async()=>{
+      try {
+        const data = await api.get<Report>(`/api/purchases/report?${filters}&page=${currentPage}&limit=${BILLS_PER_PAGE}`,{
+          companyId:activeCompany.id,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(45000)])
+        });
+        if(controller.signal.aborted) return;
+        const last = Math.max(1, Math.ceil(data.total/BILLS_PER_PAGE));
+        if(currentPage>last){ setCurrentPage(last); return; }
+        if(!search && currentPage===1){
+          if(cache.current.size>=8) cache.current.delete(cache.current.keys().next().value!);
+          cache.current.set(key,{time:Date.now(),data});
+        }
+        setResult({key,data});
+      } catch {
+        if(controller.signal.aborted) return;
+        cache.current.delete(key);
+        setResult({key});
+      }
+    },wait);
+    return ()=>{window.clearTimeout(timer); controller.abort();};
+  },[key,filters,valid,activeCompany?.id,search,currentPage]);
+  const cached = cache.current.get(key);
+  const pending = valid && result?.key !== key;
+  const report = !valid ? undefined : pending
+    ? (cached && Date.now()-cached.time<30000 ? cached.data : undefined) : result?.data;
+  const failed = !pending && !report;
+  const loading = mutating || !report;
+  const purchases = report?.purchases ?? [];
+  const paymentsMade = report?.paymentsMade ?? [];
+  const paymentsSummary = report?.summary;
+  const totalInwardValue = paymentsSummary?.inward ?? 0;
+  const totalUnpaidValue = paymentsSummary?.outstanding ?? 0;
 
-  const handleExportPurchases = () => {
-    if (purchases.length === 0) {
-      alert('No purchase bills to export.');
-      return;
-    }
-    const data = purchases.map((p, idx) => ({
-      'S.No': idx + 1,
-      'Bill / Invoice #': p.invoiceNumber,
-      'Bill Date': p.purchaseDate ? getLocalDateString(new Date(p.purchaseDate)) : '',
-      'Due Date': p.dueDate ? getLocalDateString(new Date(p.dueDate)) : '',
-      'Supplier / Firm Name': p.supplier.mailTo || p.supplier.name,
-      'Supplier GSTIN': p.supplier.gstin || '',
-      'Supplier DL No': p.supplier.drugLicenseNo || '',
-      'Payment Mode': p.paymentMode,
-      'Items Count': p.itemsCount,
-      'Subtotal (₹)': p.subtotal,
-      'Total Discount (₹)': p.totalDiscount,
-      'Taxable Amount (₹)': p.taxableAmount,
-      'CGST (₹)': p.cgstAmount,
-      'SGST (₹)': p.sgstAmount,
-      'IGST (₹)': p.igstAmount,
-      'Round Off (₹)': p.roundOff,
-      'Total Amount (₹)': p.totalAmount,
-      'Paid Amount (₹)': p.paidAmount,
-      'Balance Due (₹)': p.totalAmount - p.paidAmount,
-      'Bill Status': p.status,
-      'Created By': p.createdByUser,
-      'Notes': p.notes || ''
-    }));
+  const handleExportPurchases = async () => {
+    if (!activeCompany || exporting) return;
+    setExporting(true);
+    try {
+      const XLSX = await import('xlsx');
+      const purchases: PurchaseBill[] = [];
+      let expected: string | undefined;
+      for(let page=1; ;page++){
+        // Preserve full period/status export regardless of the visible page or text search.
+        const params = new URLSearchParams({startDate,endDate,status:statusFilter,page:String(page),limit:'250'});
+        const data = await api.get<Report>('/api/purchases/report?'+params,{companyId:activeCompany.id});
+        expected ??= JSON.stringify(data.summary);
+        if(expected !== JSON.stringify(data.summary)) throw new Error('Purchases changed. Retry export.');
+        purchases.push(...data.purchases);
+        if(page*250>=data.total){
+          if(purchases.length!==data.total || new Set(purchases.map(p=>p.id)).size!==data.total)
+            throw new Error('Purchases changed. Retry export.');
+          break;
+        }
+      }
+      if (purchases.length === 0) {
+        alert('No purchase bills to export.');
+        return;
+      }
+      const data = purchases.map((p, idx) => ({
+        'S.No': idx + 1,
+        'Bill / Invoice #': p.invoiceNumber,
+        'Bill Date': p.purchaseDate ? getLocalDateString(new Date(p.purchaseDate)) : '',
+        'Due Date': p.dueDate ? getLocalDateString(new Date(p.dueDate)) : '',
+        'Supplier / Firm Name': p.supplier.mailTo || p.supplier.name,
+        'Supplier GSTIN': p.supplier.gstin || '',
+        'Supplier DL No': p.supplier.drugLicenseNo || '',
+        'Payment Mode': p.paymentMode,
+        'Items Count': p.itemsCount,
+        'Subtotal (₹)': p.subtotal,
+        'Total Discount (₹)': p.totalDiscount,
+        'Taxable Amount (₹)': p.taxableAmount,
+        'CGST (₹)': p.cgstAmount,
+        'SGST (₹)': p.sgstAmount,
+        'IGST (₹)': p.igstAmount,
+        'Round Off (₹)': p.roundOff,
+        'Total Amount (₹)': p.totalAmount,
+        'Paid Amount (₹)': p.paidAmount,
+        'Balance Due (₹)': p.totalAmount - p.paidAmount,
+        'Bill Status': p.status,
+        'Created By': p.createdByUser,
+        'Notes': p.notes || ''
+      }));
 
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Purchase Bills');
-    const compName = (activeCompany?.name || 'Purchases').replace(/[^a-zA-Z0-9_-]/g, '_');
-    XLSX.writeFile(workbook, `Purchases_${compName}_${getLocalDateString()}.xlsx`);
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Purchase Bills');
+      const compName = (activeCompany?.name || 'Purchases').replace(/[^a-zA-Z0-9_-]/g, '_');
+      XLSX.writeFile(workbook, `Purchases_${compName}_${getLocalDateString()}.xlsx`);
+    } catch(err:any) {
+      setError(err.message || 'Export failed');
+    } finally {setExporting(false);}
+
   };
 
   const handleOpenDetails = async (id: string) => {
@@ -329,7 +352,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
       setReferenceNo('');
       setPaymentNotes('');
       await handleOpenDetails(viewingPurchase.id);
-      await fetchPurchases();
+      fetchPurchases();
     } catch (err: any) {
       setError(err.message || 'Failed to record payment');
     } finally {
@@ -351,7 +374,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
         companyId: activeCompany.id
       });
       await handleOpenDetails(viewingPurchase.id);
-      await fetchPurchases();
+      fetchPurchases();
     } catch (err: any) {
       console.error('Failed to void payment:', err);
       const msg = err.message || 'Failed to void payment voucher';
@@ -375,7 +398,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
     if (!confirmDelete) return;
 
     try {
-      setLoading(true);
+      setMutating(true);
       setError(null);
       await api.delete(`/api/purchases/${id}`, {
         companyId: activeCompany.id
@@ -383,14 +406,14 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
       if (viewingPurchase?.id === id) {
         setViewingPurchase(null);
       }
-      await fetchPurchases();
+      fetchPurchases();
     } catch (err: any) {
       console.error('Failed to cancel purchase:', err);
       const msg = err.message || 'Failed to cancel purchase bill';
       setError(msg);
       window.alert(msg);
     } finally {
-      setLoading(false);
+      setMutating(false);
     }
   };
 
@@ -410,25 +433,6 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
       />
     );
   }
-
-  const filtered = [...purchases]
-    .sort((a, b) => {
-      const dateA = new Date(a.purchaseDate).getTime();
-      const dateB = new Date(b.purchaseDate).getTime();
-      if (dateB !== dateA) return dateB - dateA;
-      const createdA = new Date(a.createdAt || a.purchaseDate).getTime();
-      const createdB = new Date(b.createdAt || b.purchaseDate).getTime();
-      return createdB - createdA;
-    })
-    .filter(p => {
-      const s = search.toLowerCase();
-      return p.invoiceNumber.toLowerCase().includes(s) ||
-        (p.supplier.mailTo || p.supplier.name).toLowerCase().includes(s);
-    });
-
-  const activePurchases = purchases.filter(p => p.status !== 'CANCELLED');
-  const totalInwardValue = activePurchases.reduce((sum, p) => sum + p.totalAmount, 0);
-  const totalUnpaidValue = activePurchases.reduce((sum, p) => sum + (p.totalAmount - p.paidAmount), 0);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -451,7 +455,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
-            onClick={handleExportPurchases}
+            onClick={handleExportPurchases} disabled={loading || exporting || pending}
             className="btn btn-secondary"
             style={{
               display: 'inline-flex',
@@ -478,7 +482,9 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
         </div>
       </div>
 
-      {/* Metrics Row */}
+      {failed && <div role="alert">{valid ? <>Could not load purchases. <button className="btn btn-secondary" onClick={fetchPurchases}>Retry</button></> : 'Choose a valid date range.'}</div>}
+      {pending && <div role="status">{report ? 'Refreshing saved figures…' : 'Loading purchases…'}</div>}
+      {paymentsSummary && <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '14px' }}>
         <div className="card" style={{ padding: '14px' }}>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600, textTransform: 'uppercase' }}>
@@ -488,7 +494,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
             ₹{totalInwardValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            {activePurchases.length} active bill{activePurchases.length !== 1 ? 's' : ''}
+            {paymentsSummary.activeCount} active bill{paymentsSummary.activeCount !== 1 ? 's' : ''}
           </div>
         </div>
 
@@ -505,7 +511,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
             ₹{paymentsSummary.totalPaidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
           </div>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            Cash: ₹{paymentsSummary.cashPaid.toLocaleString('en-IN', { maximumFractionDigits: 0 })} • Bank/UPI: ₹{paymentsSummary.digitalPaid.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            Cash: ₹{paymentsSummary.cashPaid.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • Bank/UPI: ₹{paymentsSummary.digitalPaid.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
         </div>
 
@@ -514,7 +520,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
             Supplier Bills Count
           </div>
           <div style={{ fontSize: '20px', fontWeight: 700, color: '#0284c7', marginTop: '4px' }}>
-            {purchases.length} bills
+            {paymentsSummary.billCount} bills
           </div>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
             In selected date range
@@ -534,6 +540,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
         </div>
       </div>
 
+      </>}
       {/* Period Filter Bar (Matches Sales Page) */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
         <div style={{ display: 'flex', gap: '4px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '8px', padding: '4px', flexWrap: 'wrap' }}>
@@ -596,7 +603,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
               className={`btn ${activeTab === 'BILLS' ? 'btn-primary' : 'btn-secondary'}`}
               style={{ fontSize: '12px', padding: '6px 12px' }}
             >
-              Purchase Bills ({filtered.length})
+              Purchase Bills ({paymentsSummary?.billCount ?? '…'})
             </button>
             <button
               type="button"
@@ -604,7 +611,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
               className={`btn ${activeTab === 'PAYMENTS' ? 'btn-primary' : 'btn-secondary'}`}
               style={{ fontSize: '12px', padding: '6px 12px' }}
             >
-              Payments Made ({paymentsMade.length})
+              Payments Made ({paymentsSummary?.count ?? '…'})
             </button>
           </div>
 
@@ -615,7 +622,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
               className={`btn ${statusFilter === tab ? 'btn-primary' : 'btn-secondary'}`}
               style={{ fontSize: '12px', padding: '6px 12px' }}
             >
-              {tab === 'ALL' ? `All (${purchases.length})` : tab}
+              {tab === 'ALL' ? statusFilter === 'ALL' && paymentsSummary ? `All (${paymentsSummary.billCount})` : 'All' : tab}
             </button>
           ))}
         </div>
@@ -665,13 +672,13 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
             </tr>
           </thead>
           <tbody>
-            {loading ? (
+            {failed ? null : loading ? (
               <tr>
                 <td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
                   Loading purchase bills...
                 </td>
               </tr>
-            ) : filtered.length === 0 ? (
+            ) : purchases.length === 0 ? (
               <tr>
                 <td colSpan={7} style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
                   <Truck size={36} style={{ color: '#cbd5e1', marginBottom: '8px' }} />
@@ -686,8 +693,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
                 </td>
               </tr>
             ) : (
-              filtered
-                .slice((currentPage - 1) * BILLS_PER_PAGE, currentPage * BILLS_PER_PAGE)
+              purchases
                 .map(p => {
                 const isPaid = p.status === 'PAID';
                 const isPartial = p.status === 'PARTIAL';
@@ -805,7 +811,7 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
         </table>
         <PaginationBar
           currentPage={currentPage}
-          totalItems={filtered.length}
+          totalItems={report?.total ?? 0}
           pageSize={BILLS_PER_PAGE}
           onPageChange={setCurrentPage}
           itemLabel="purchase bills"
@@ -815,17 +821,6 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
 
       {/* Payments Made Log Table */}
       {activeTab === 'PAYMENTS' && (() => {
-        const s = search.trim().toLowerCase();
-        const filteredPayments = s
-          ? paymentsMade.filter(pmt =>
-              pmt.voucherNo.toLowerCase().includes(s) ||
-              pmt.supplierName.toLowerCase().includes(s) ||
-              (pmt.purchaseInvoiceNumber || '').toLowerCase().includes(s) ||
-              (pmt.referenceNo || '').toLowerCase().includes(s)
-            )
-          : paymentsMade;
-        const pagedPayments = filteredPayments.slice((paymentsPage - 1) * BILLS_PER_PAGE, paymentsPage * BILLS_PER_PAGE);
-
         return (
           <div style={{
             background: 'var(--surface)',
@@ -846,20 +841,20 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
                 </tr>
               </thead>
               <tbody>
-                {loading ? (
+                {failed ? null : loading ? (
                   <tr>
                     <td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       Loading supplier payments...
                     </td>
                   </tr>
-                ) : pagedPayments.length === 0 ? (
+                ) : paymentsMade.length === 0 ? (
                   <tr>
                     <td colSpan={7} style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
                       No supplier payments recorded in this date range.
                     </td>
                   </tr>
                 ) : (
-                  pagedPayments.map(pmt => (
+                  paymentsMade.map(pmt => (
                     <tr key={pmt.id} style={{ borderBottom: '1px solid var(--border)' }}>
                       <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontWeight: 700, color: '#0f766e' }}>
                         {pmt.voucherNo}
@@ -897,10 +892,10 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
               </tbody>
             </table>
             <PaginationBar
-              currentPage={paymentsPage}
-              totalItems={filteredPayments.length}
+              currentPage={currentPage}
+              totalItems={report?.total ?? 0}
               pageSize={BILLS_PER_PAGE}
-              onPageChange={setPaymentsPage}
+              onPageChange={setCurrentPage}
               itemLabel="payments"
             />
           </div>
