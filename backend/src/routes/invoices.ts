@@ -1,3 +1,4 @@
+import { salesReport } from './salesReport.js';
 import { deductSaleStock, SaleBatchConflict } from '../utils/saleStock.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
@@ -13,6 +14,7 @@ const router = Router();
 // Require auth and company access for all invoice routes
 router.use(requireAuth);
 router.use(requireCompany);
+router.get('/report', salesReport);
 
 /**
  * Helper: Find the next available non-colliding invoice number

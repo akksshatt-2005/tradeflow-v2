@@ -356,23 +356,7 @@ router.get('/calculate', async (req: CompanyScopedRequest, res: Response) => {
   }
 
   try {
-    // 0. Auto-clean / reclassify historical internal invoice edit/cancel reversals from SALE_RETURN to ADJUSTMENT
-    await prisma.stockLedger.updateMany({
-      where: {
-        companyId,
-        entryType: 'SALE_RETURN',
-        OR: [
-          { notes: { contains: 'Reversal for Cancelled Sales Invoice' } },
-          { notes: { contains: 'Reversal for Cancelled' } },
-          { notes: { contains: 'Reversal for Edited Sales Invoice' } },
-          { notes: { contains: 'Invoice Edit Revision' } }
-        ]
-      },
-      data: {
-        entryType: 'ADJUSTMENT'
-      }
-    }).catch(e => console.warn('Settlement ledger reclassification cleanup error:', e));
-
+    // Exclude historical reversals in the read filter below. The audit ledger is immutable.
     const mfgTrimmed = typeof manufacturer === 'string' ? manufacturer.trim() : '';
     const mfgFilter = mfgTrimmed && !mfgTrimmed.toLowerCase().includes('all manufacturer') && mfgTrimmed.toUpperCase() !== 'ALL' ? mfgTrimmed : null;
     const suppFilter = typeof supplierId === 'string' && supplierId.trim() ? supplierId.trim() : null;
