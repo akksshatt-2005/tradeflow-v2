@@ -22,7 +22,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5001' : 'https://tradeflow-v2-1.onrender.com');
+import { API_BASE_URL } from '../api/client';
 
 type GstSubTab = 'gstr3b' | 'gstr1' | 'gstr2' | 'gstr4' | 'hsn' | 'datewise' | 'partywise';
 

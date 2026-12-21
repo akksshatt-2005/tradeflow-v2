@@ -38,6 +38,7 @@ interface AuthContextType {
   companies: Company[];
   activeCompany: Company | null;
   loading: boolean;
+  connectionFailed: boolean;
   login: (username: string, password: string) => Promise<void>;
   signup: (username: string, password: string) => Promise<void>;
   selectCompany: (company: Company) => void;
@@ -58,11 +59,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [activeCompany, setActiveCompany] = useState<Company | null>(null);
+  const [connectionFailed, setConnectionFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Pre-warm server on load (Rule F1)
   useEffect(() => {
-    prewarmServer();
+    if (!getStoredRefreshToken()) prewarmServer();
   }, []);
 
   // Check existing session on mount
@@ -75,13 +77,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       try {
-        const refreshData = await api.post('/auth/refresh', { refreshToken });
+        const signal = AbortSignal.timeout(20000);
+        const refreshData = await api.post('/auth/refresh', { refreshToken }, { signal });
         setAccessToken(refreshData.accessToken);
         setStoredRefreshToken(refreshData.refreshToken);
-        setUser(refreshData.user);
+
 
         // Fetch fresh companies
-        const compData = await api.get('/companies/mine');
+        const compData = await api.get('/companies/mine', { signal, isRetry: true });
+        setUser(refreshData.user);
         const userComps: Company[] = compData.companies || [];
         setCompanies(userComps);
 
@@ -106,10 +110,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setActiveCompany(userComps[0]);
           localStorage.setItem(getCompanyStorageKey(refreshData.user.id), JSON.stringify(userComps[0]));
         }
-      } catch (err) {
-        console.warn('Session init failed:', err);
+      } catch (err: any) {
         setAccessToken(null);
-        setStoredRefreshToken(null);
+        if (err.status === 401 || err.status === 403) {
+          setStoredRefreshToken(null);
+        } else {
+          setConnectionFailed(true);
+        }
       } finally {
         setLoading(false);
       }
@@ -252,6 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         companies,
         activeCompany,
         loading,
+        connectionFailed,
         login,
         signup,
         selectCompany,

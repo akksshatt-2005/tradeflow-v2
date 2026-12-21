@@ -54,7 +54,7 @@ export interface AdminLicenseItem {
   };
 }
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5001' : 'https://tradeflow-v2-1.onrender.com');
+import { API_BASE_URL } from '../api/client';
 
 export default function SuperAdminPortal({ onBackToApp }: { onBackToApp?: () => void }) {
   const [token, setToken] = useState<string | null>(() => {

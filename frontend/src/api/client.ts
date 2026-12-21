@@ -2,7 +2,7 @@
  * Trade Flow v2 - Resilient API Client
  * 
  * Complies with:
- * - Rule A4: Single hop, direct VITE_API_URL
+ * - Rule A4: Same-origin production requests through Vercel
  * - Rule B2 & C3: 15m Access JWT with ONE shared in-flight refresh promise on 401 retry
  * - Rule C1: Flatten validation arrays into readable error messages
  * - Rule C2: Silently ignore AbortError from cancelled requests
@@ -11,7 +11,10 @@
  * - Rule F3: Client-side Idempotency Key injection
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5001' : 'https://tradeflow-v2-1.onrender.com');
+const configuredApi = import.meta.env.VITE_API_URL?.replace(/\/$/, '') ||
+  (import.meta.env.DEV ? 'http://localhost:5001' : 'https://tradeflow-v2-1.onrender.com');
+export const API_BASE_URL = import.meta.env.PROD && configuredApi === 'https://tradeflow-v2-1.onrender.com'
+  ? '/trade-api' : configuredApi;
 
 // Token state in memory
 let inMemoryAccessToken: string | null = null;
@@ -99,7 +102,7 @@ export async function prewarmServer(force: boolean = false): Promise<boolean> {
     try {
       const res = await fetch(`${API_BASE_URL}/health`, {
         method: 'GET',
-        headers: { 'Cache-Control': 'no-cache' }
+        signal: AbortSignal.timeout(8000), cache: 'no-store'
       });
       if (res.ok) {
         updateServerState({ isOnline: true, isWakingUp: false, error: null, elapsedSeconds: 0 });
@@ -117,7 +120,7 @@ export async function prewarmServer(force: boolean = false): Promise<boolean> {
       try {
         const res = await fetch(`${API_BASE_URL}/health`, {
           method: 'GET',
-          headers: { 'Cache-Control': 'no-cache' }
+          signal: AbortSignal.timeout(8000), cache: 'no-store'
         });
         if (res.ok) {
           updateServerState({ isOnline: true, isWakingUp: false, error: null, elapsedSeconds: 0 });
@@ -182,10 +185,13 @@ async function refreshAccessToken(): Promise<string | null> {
       const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refreshToken })
+        signal: AbortSignal.timeout(20000), body: JSON.stringify({ refreshToken })
       });
 
       if (!response.ok) {
+        if (![401, 403].includes(response.status) || !response.headers.get('content-type')?.includes('application/json')) {
+          throw new Error('Cannot reconnect to TradeFlow. Please retry.');
+        }
         setAccessToken(null);
         setStoredRefreshToken(null);
         return null;
@@ -195,8 +201,6 @@ async function refreshAccessToken(): Promise<string | null> {
       setAccessToken(data.accessToken);
       setStoredRefreshToken(data.refreshToken);
       return data.accessToken;
-    } catch (_) {
-      return null;
     } finally {
       refreshPromise = null;
     }
@@ -242,6 +246,7 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
     headers.set('Idempotency-Key', options.idempotencyKey);
   }
 
+  const signal = options.signal ?? AbortSignal.timeout(90000);
   const startTime = Date.now();
   const maxRetryMs = 90 * 1000; // 90 seconds (Rule F2)
   let delay = 2000;
@@ -250,11 +255,12 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
     try {
       const res = await fetch(fullUrl, {
         ...options,
+        signal,
         headers
       });
 
       // If 401 Unauthorized: Attempt token refresh once (Rule C3)
-      if (res.status === 401 && !options.isRetry && !endpoint.includes('/auth/login') && !endpoint.includes('/auth/signup')) {
+      if (res.status === 401 && !options.isRetry && endpoint !== '/auth/refresh' && !endpoint.includes('/auth/login') && !endpoint.includes('/auth/signup')) {
         const newAccessToken = await refreshAccessToken();
         if (newAccessToken) {
           headers.set('Authorization', `Bearer ${newAccessToken}`);
@@ -278,11 +284,15 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
         }
 
         const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('text/html')) {
+          throw Object.assign(new Error('TradeFlow is temporarily unavailable. Please retry.'), { isAppError: true });
+        }
         const data = contentType.includes('application/json') ? await res.json() : await res.text();
 
         if (!res.ok) {
           const errorMsg = extractErrorMessage(data, `HTTP Error ${res.status}`);
           const err: any = new Error(errorMsg);
+          err.status = res.status;
           err.isAppError = true;
           throw err;
         }
@@ -294,6 +304,7 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
       console.warn(`[API Client] Server returned HTTP ${res.status}. Waiting for boot...`);
     } catch (err: any) {
       // If application error (e.g. 400 validation error, bad credentials, duplicate SKU): Immediately throw!
+      if (signal.aborted || err.name === 'TimeoutError') throw signal.reason ?? err;
       if (err.isAppError || err.message?.includes('Session expired') || err.name === 'AbortError') {
         throw err;
       }
@@ -312,11 +323,24 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
       }
     }
 
+    // A lost response may already have rotated the token.
+    if (endpoint === '/auth/refresh') throw new Error('Unable to restore session.');
     const remaining = maxRetryMs - (Date.now() - startTime);
     if (remaining <= 0) break;
 
     const wait = Math.min(delay, remaining);
-    await new Promise(r => setTimeout(r, wait));
+    await new Promise<void>((resolve, reject) => {
+      signal.throwIfAborted();
+      const timer = setTimeout(() => {
+        signal.removeEventListener('abort', cancel);
+        resolve();
+      }, wait);
+      function cancel() {
+        clearTimeout(timer);
+        reject(signal.reason);
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+    });
     delay = Math.min(delay * 1.5, 6000);
   }
 

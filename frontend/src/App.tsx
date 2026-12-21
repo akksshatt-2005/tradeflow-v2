@@ -8,7 +8,7 @@ const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const SuperAdminPortal = React.lazy(() => import('./pages/SuperAdminPortal'));
 
 function MainApp() {
-  const { user, activeCompany, loading } = useAuth();
+  const { user, activeCompany, loading, connectionFailed } = useAuth();
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [forceCompanySelection, setForceCompanySelection] = useState(false);
   const [isSuperAdminRoute, setIsSuperAdminRoute] = useState(() => {
@@ -41,7 +41,7 @@ function MainApp() {
     );
   }
 
-  if (loading) {
+  if (loading || connectionFailed) {
     return (
       <div style={{
         minHeight: '100vh',
@@ -52,7 +52,16 @@ function MainApp() {
         color: '#64748b',
         fontSize: '13px'
       }}>
-        Initializing Trade Flow session...
+        <div role="status" style={{ textAlign: 'center', padding: 24 }}>
+          <strong style={{ color: '#172e48', fontSize: 18 }}>
+            {connectionFailed ? 'Couldn’t connect to TradeFlow' : 'Connecting to TradeFlow…'}
+          </strong>
+          <p>{connectionFailed ? 'We couldn’t restore your session. Please try again.' : 'Checking your session and company access.'}</p>
+          {connectionFailed && <button type="button" onClick={() => window.location.reload()}
+            style={{ padding: '10px 22px', borderRadius: 8, border: 0, color: 'white', background: '#1559ac', cursor: 'pointer' }}>
+            Retry connection
+          </button>}
+        </div>
       </div>
     );
   }

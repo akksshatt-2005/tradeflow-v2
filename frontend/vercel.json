@@ -1,6 +1,16 @@
 {
   "version": 2,
+  "headers": [
+    {
+      "source": "/trade-api/:path*",
+      "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
+    }
+  ],
   "rewrites": [
+    {
+      "source": "/trade-api/:path*",
+      "destination": "https://tradeflow-v2-1.onrender.com/:path*"
+    },
     {
       "source": "/(.*)",
       "destination": "/index.html"
