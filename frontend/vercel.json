@@ -1,15 +1,19 @@
 {
   "version": 2,
+  "regions": ["sin1"],
+  "functions": { "api/gateway.js": { "maxDuration": 60 } },
   "headers": [
     {
       "source": "/trade-api/:path*",
-      "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
+      "regions": ["sin1"],
+  "functions": { "api/gateway.js": { "maxDuration": 60 } },
+  "headers": [{ "key": "Cache-Control", "value": "private, no-store" }]
     }
   ],
   "rewrites": [
     {
       "source": "/trade-api/:path*",
-      "destination": "https://tradeflow-v2-1.onrender.com/:path*"
+      "destination": "/api/gateway?__route=:path*"
     },
     {
       "source": "/(.*)",
