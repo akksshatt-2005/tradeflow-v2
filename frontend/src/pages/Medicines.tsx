@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
 import { getLocalDateString } from '../utils/dateUtils';
-import * as XLSX from 'xlsx';
+import PaginationBar from '../components/PaginationBar';
 
-import book1Medicines from '../data/book1Medicines.json';
 import {
   Pill,
   Search,
@@ -49,8 +48,17 @@ interface MedicineItem {
   minStockLevel: number;
   totalStock: number;
   activeBatchesCount: number;
+}
+
+interface MedicineDetails extends MedicineItem {
   batches: BatchInfo[];
-  createdAt: string;
+}
+
+const PAGE_SIZE = 50;
+interface CatalogPage {
+  items: MedicineItem[];
+  total: number;
+  alertCount: number;
 }
 
 export default function Medicines() {
@@ -64,11 +72,11 @@ export default function Medicines() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [selectedItemForBatch, setSelectedItemForBatch] = useState<MedicineItem | null>(null);
-  const [viewingItemBatches, setViewingItemBatches] = useState<MedicineItem | null>(null);
+  const [viewingItemBatches, setViewingItemBatches] = useState<MedicineDetails | null>(null);
 
   // Low Stock Alert Filter & Modal State
   const [showAlertsOnly, setShowAlertsOnly] = useState(false);
-  const [alertDetailItem, setAlertDetailItem] = useState<MedicineItem | null>(null);
+  const [alertDetailItem, setAlertDetailItem] = useState<MedicineDetails | null>(null);
 
   const getEffectiveMinStock = (item: MedicineItem) => {
     const rawMin = typeof item.minStockLevel === 'number' ? item.minStockLevel : (parseInt(String(item.minStockLevel)) || 0);
@@ -87,9 +95,17 @@ export default function Medicines() {
     return item.totalStock <= minBase;
   };
 
-  const alertItems = items.filter(isLowStockAlert);
-  const alertCount = alertItems.length;
-  const displayedItems = showAlertsOnly ? alertItems : items;
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [alertCount, setAlertCount] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const matchingCount = showAlertsOnly ? alertCount : total;
+  const pending = useRef<AbortController | null>(null);
+  const detailRequest = useRef<AbortController | null>(null);
+  const table = useRef<HTMLDivElement>(null);
+  const lastSearch = useRef('');
 
   // Form State: Add Medicine
   const [newItemName, setNewItemName] = useState('');
@@ -155,35 +171,58 @@ export default function Medicines() {
   const [importSearch, setImportSearch] = useState('');
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const handleExportMedicines = () => {
-    if (items.length === 0) {
-      alert('No medicines available to export.');
-      return;
-    }
-    const data = items.map((item, idx) => ({
-      'S.No': idx + 1,
-      'SKU / Code': item.sku,
-      'Medicine Name': item.name,
-      'Generic Composition': item.genericName || '',
-      'Manufacturer': item.manufacturer || '',
-      'HSN Code': item.hsnCode,
-      'GST Rate (%)': item.gstRate,
-      'Packaging': item.conversionFactor > 1 ? `1*${item.conversionFactor}` : '1*1',
-      'Base Unit': item.unit,
-      'Tablets per Pack': item.conversionFactor,
-      'In Stock (Packs)': item.totalStock,
-      'Active Batches': item.activeBatchesCount,
-      'Min Alert Level': `${getEffectiveMinStock(item)} ${item.conversionFactor > 1 ? 'Strips' : (item.unit || 'Units')}`
-    }));
+  const handleExportMedicines = async () => {
+    if (!activeCompany || exporting) return;
+    setExporting(true);
+    try {
+      // Preserve the original export scope: all search matches regardless of alert tab.
+      const XLSX = await import('xlsx');
+      const rows: MedicineItem[] = [];
+      let expected: number | undefined;
+      for (let next = 1; ; next++) {
+        const result = await getPage(next, 500, false);
+        expected ??= result.total;
+        if (result.total !== expected) throw new Error('Catalog changed during export. Please retry.');
+        rows.push(...result.items);
+        if (rows.length >= result.total) break;
+        if (!result.items.length) throw new Error('Catalog changed during export. Please retry.');
+      }
+      if (new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Catalog changed during export. Please retry.');
+      if (rows.length === 0) {
+        alert('No medicines available to export.');
+        return;
+      }
+      const data = rows.map((item, idx) => ({
+        'S.No': idx + 1,
+        'SKU / Code': item.sku,
+        'Medicine Name': item.name,
+        'Generic Composition': item.genericName || '',
+        'Manufacturer': item.manufacturer || '',
+        'HSN Code': item.hsnCode,
+        'GST Rate (%)': item.gstRate,
+        'Packaging': item.conversionFactor > 1 ? `1*${item.conversionFactor}` : '1*1',
+        'Base Unit': item.unit,
+        'Tablets per Pack': item.conversionFactor,
+        'In Stock (Packs)': item.totalStock,
+        'Active Batches': item.activeBatchesCount,
+        'Min Alert Level': `${getEffectiveMinStock(item)} ${item.conversionFactor > 1 ? 'Strips' : (item.unit || 'Units')}`
+      }));
 
-    const worksheet = XLSX.utils.json_to_sheet(data);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Medicine Catalog');
-    const compName = (activeCompany?.name || 'Catalog').replace(/[^a-zA-Z0-9_-]/g, '_');
-    XLSX.writeFile(workbook, `Medicines_${compName}_${getLocalDateString()}.xlsx`);
+      const worksheet = XLSX.utils.json_to_sheet(data);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Medicine Catalog');
+      const compName = (activeCompany?.name || 'Catalog').replace(/[^a-zA-Z0-9_-]/g, '_');
+      XLSX.writeFile(workbook, `Medicines_${compName}_${getLocalDateString()}.xlsx`);
+    } catch (err: any) {
+      setError(err.message || 'Failed to export medicines');
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const handleExportTemplate = () => {
+  const handleExportTemplate = async () => {
+    const XLSX = await import('xlsx').catch(() => null);
+    if (!XLSX) return alert('Could not load the Excel template. Please retry.');
     const templateData = [
       {
         'Item Name': 'PARACETAMOL 650MG',
@@ -259,8 +298,9 @@ export default function Medicines() {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
+        const XLSX = await import('xlsx');
         const data = new Uint8Array(evt.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array' });
         const firstSheetName = workbook.SheetNames[0];
@@ -343,23 +383,84 @@ export default function Medicines() {
     reader.readAsArrayBuffer(file);
   };
 
-  useEffect(() => {
-    fetchItems();
-  }, [activeCompany?.id, search]);
+  const getPage = (number: number, limit: number, alerts: boolean, signal?: AbortSignal) => {
+    const query = new URLSearchParams({
+      search: search.trim(), page: String(number), limit: String(limit), alerts: alerts ? '1' : '0'
+    });
+    return api.get<CatalogPage>('/api/items/catalog?' + query, {
+      companyId: activeCompany!.id, signal
+    });
+  };
 
   const fetchItems = async () => {
     if (!activeCompany) return;
+    pending.current?.abort();
+    const request = new AbortController();
+    pending.current = request;
+    setLoadFailed(false);
+    setLoading(true);
+    setError(null);
     try {
-      setLoading(true);
-      setError(null);
-      const res = await api.get<{ items: MedicineItem[] }>(`/api/items?search=${encodeURIComponent(search)}&limit=2000`, {
-        companyId: activeCompany.id
-      });
-      setItems(res.items || []);
+      const result = await getPage(page, PAGE_SIZE, showAlertsOnly,
+        AbortSignal.any([request.signal, AbortSignal.timeout(45000)]));
+      if (request.signal.aborted) return;
+      const count = showAlertsOnly ? result.alertCount : result.total;
+      const lastPage = Math.max(1, Math.ceil(count / PAGE_SIZE));
+      if (page > lastPage) {
+        setItems([]);
+        setPage(lastPage);
+        return;
+      }
+      setItems(result.items);
+      setTotal(result.total);
+      setAlertCount(result.alertCount);
     } catch (err: any) {
-      setError(err.message || 'Failed to load medicines');
+      if (!request.signal.aborted) {
+        setLoadFailed(true);
+        setItems([]);
+        setTotal(0);
+        setAlertCount(0);
+        setError(err.message || 'Failed to load medicines');
+      }
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const delay = search && lastSearch.current !== search ? 220 : 0;
+    lastSearch.current = search;
+    setLoading(true);
+    const timer = window.setTimeout(fetchItems, delay);
+    return () => {
+      window.clearTimeout(timer);
+      pending.current?.abort();
+      detailRequest.current?.abort();
+    };
+  }, [activeCompany?.id, search, page, showAlertsOnly]);
+
+  const openDetails = async (item: MedicineItem, alert = false) => {
+    if (!activeCompany) return;
+    detailRequest.current?.abort();
+    const request = new AbortController();
+    detailRequest.current = request;
+    setDetailLoading(true);
+    setError(null);
+    try {
+      const { item: detail } = await api.get<{item: MedicineDetails}>('/api/items/' + item.id, {
+        companyId: activeCompany.id, signal: AbortSignal.any([request.signal, AbortSignal.timeout(30000)])
+      });
+      if (request.signal.aborted) return;
+      detail.activeBatchesCount = detail.batches.filter(b => b.currentStock > 0).length;
+      if (alert) setAlertDetailItem(detail);
+      else setViewingItemBatches(detail);
+    } catch (err: any) {
+      if (!request.signal.aborted) {
+        setViewingItemBatches(null);
+        setError(err.message || 'Failed to open batch details');
+      }
+    } finally {
+      if (detailRequest.current === request) setDetailLoading(false);
     }
   };
 
@@ -519,15 +620,7 @@ export default function Medicines() {
       });
 
       setEditingBatchInfo(null);
-      const res = await api.get<{ items: MedicineItem[] }>(`/api/items?search=${encodeURIComponent(search)}&limit=2000`, {
-        companyId: activeCompany.id
-      });
-      const freshItems = res.items || [];
-      setItems(freshItems);
-      if (viewingItemBatches) {
-        const updatedViewing = freshItems.find(i => i.id === viewingItemBatches.id);
-        if (updatedViewing) setViewingItemBatches(updatedViewing);
-      }
+      await Promise.all([fetchItems(), viewingItemBatches && openDetails(viewingItemBatches)]);
     } catch (err: any) {
       console.error('Failed to update batch:', err);
       setError(err.message || 'Failed to update batch');
@@ -549,15 +642,7 @@ export default function Medicines() {
         companyId: activeCompany.id
       });
 
-      const res = await api.get<{ items: MedicineItem[] }>(`/api/items?search=${encodeURIComponent(search)}&limit=2000`, {
-        companyId: activeCompany.id
-      });
-      const freshItems = res.items || [];
-      setItems(freshItems);
-      if (viewingItemBatches) {
-        const updatedViewing = freshItems.find(i => i.id === viewingItemBatches.id);
-        if (updatedViewing) setViewingItemBatches(updatedViewing);
-      }
+      await Promise.all([fetchItems(), viewingItemBatches && openDetails(viewingItemBatches)]);
     } catch (err: any) {
       console.error('Failed to delete batch:', err);
       setError(err.message || 'Failed to delete batch. It might be used in existing invoices.');
@@ -658,6 +743,7 @@ export default function Medicines() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
             onClick={handleExportMedicines}
+            disabled={exporting || loading}
             className="btn btn-secondary"
             style={{
               display: 'inline-flex',
@@ -671,7 +757,7 @@ export default function Medicines() {
             title="Export full catalog to Excel (.xlsx)"
           >
             <Download size={15} />
-            Export Excel
+            {exporting ? 'Exporting…' : 'Export Excel'}
           </button>
           <button
             onClick={() => {
@@ -742,7 +828,7 @@ export default function Medicines() {
               type="text"
               placeholder="Search by brand name, generic composition, SKU, or manufacturer..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
           </div>
 
@@ -750,7 +836,7 @@ export default function Medicines() {
           <div style={{ display: 'inline-flex', background: '#f1f5f9', padding: '3px', borderRadius: '8px', gap: '4px' }}>
             <button
               type="button"
-              onClick={() => setShowAlertsOnly(false)}
+              onClick={() => { setPage(1); setShowAlertsOnly(false); }}
               style={{
                 border: 'none',
                 background: !showAlertsOnly ? '#ffffff' : 'transparent',
@@ -768,12 +854,12 @@ export default function Medicines() {
               }}
             >
               <Package size={14} />
-              <span>All Medicines ({items.length})</span>
+              <span>All Medicines ({total})</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setShowAlertsOnly(true)}
+              onClick={() => { setPage(1); setShowAlertsOnly(true); }}
               style={{
                 border: showAlertsOnly ? '1px solid #f87171' : 'none',
                 background: showAlertsOnly ? '#fef2f2' : (alertCount > 0 ? '#ffffff' : 'transparent'),
@@ -812,9 +898,9 @@ export default function Medicines() {
 
         <div style={{ fontSize: '13px', color: '#64748b', whiteSpace: 'nowrap' }}>
           {showAlertsOnly ? (
-            <span>Showing <strong style={{ color: '#dc2626' }}>{displayedItems.length}</strong> Low Stock Alerts</span>
+            <span>Showing <strong style={{ color: '#dc2626' }}>{alertCount}</strong> Low Stock Alerts</span>
           ) : (
-            <span>Total Medicines: <strong style={{ color: '#0f172a' }}>{items.length}</strong></span>
+            <span>Total Medicines: <strong style={{ color: '#0f172a' }}>{total}</strong></span>
           )}
         </div>
       </div>
@@ -837,11 +923,11 @@ export default function Medicines() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <AlertTriangle size={16} color="#e11d48" />
             <span>
-              Filtering by <strong>Low Stock Alert</strong>: Showing {displayedItems.length} medicine{displayedItems.length !== 1 ? 's' : ''} currently at or below their Minimum Alert Stock Level.
+              Filtering by <strong>Low Stock Alert</strong>: Showing {alertCount} medicine{alertCount !== 1 ? 's' : ''} currently at or below their Minimum Alert Stock Level.
             </span>
           </div>
           <button
-            onClick={() => setShowAlertsOnly(false)}
+            onClick={() => { setPage(1); setShowAlertsOnly(false); }}
             style={{
               background: '#ffffff',
               border: '1px solid #fca5a5',
@@ -853,7 +939,7 @@ export default function Medicines() {
               cursor: 'pointer'
             }}
           >
-            Show All Medicines ({items.length})
+            Show All Medicines ({total})
           </button>
         </div>
       )}
@@ -871,8 +957,9 @@ export default function Medicines() {
         </div>
       )}
 
+      {detailLoading && <div role="status">Loading batches…</div>}
       {/* Items Table */}
-      <div style={{
+      <div ref={table} style={{
         background: 'var(--surface)',
         borderRadius: '8px',
         border: '1px solid var(--border)',
@@ -897,7 +984,11 @@ export default function Medicines() {
                   Loading medicines...
                 </td>
               </tr>
-            ) : displayedItems.length === 0 ? (
+            ) : loadFailed ? (
+              <tr><td colSpan={7} style={{ padding: 24, textAlign: 'center' }}>
+                <button className="btn btn-secondary" onClick={fetchItems}>Retry loading catalog</button>
+              </td></tr>
+            ) : items.length === 0 ? (
               <tr>
                 <td colSpan={7} style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
                   {showAlertsOnly ? (
@@ -905,33 +996,33 @@ export default function Medicines() {
                       <CheckCircle2 size={36} style={{ color: '#16a34a', marginBottom: '8px' }} />
                       <div style={{ fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>No Stock Alerts!</div>
                       <p style={{ fontSize: '13px', color: '#64748b', margin: '4px 0 12px 0' }}>
-                        All medicines in your catalog are currently above their minimum alert stock levels.
+                        {search.trim() ? 'No matching medicines have low stock.' : 'No medicines are at or below their minimum stock level.'}
                       </p>
                       <button
-                        onClick={() => setShowAlertsOnly(false)}
+                        onClick={() => { setPage(1); setShowAlertsOnly(false); }}
                         className="btn btn-secondary"
                         style={{ fontSize: '12px' }}
                       >
-                        Show All Medicines ({items.length})
+                        Show All Medicines ({total})
                       </button>
                     </div>
                   ) : (
                     <div>
                       <Package size={36} style={{ color: '#cbd5e1', marginBottom: '8px' }} />
-                      <div>No medicines found in catalog.</div>
+                      <div>{search.trim() ? 'No matching medicines found.' : 'No medicines found in catalog.'}</div>
                       <button
                         onClick={() => setShowAddModal(true)}
                         className="btn btn-secondary"
                         style={{ marginTop: '12px', fontSize: '12px' }}
                       >
-                        + Add Your First Medicine
+                        {search.trim() ? '+ Add Medicine' : '+ Add Your First Medicine'}
                       </button>
                     </div>
                   )}
                 </td>
               </tr>
             ) : (
-              displayedItems.map((item) => (
+              items.map((item) => (
                 <tr
                   key={item.id}
                   style={{ borderBottom: '1px solid var(--border)', transition: 'background 0.15s' }}
@@ -1032,7 +1123,7 @@ export default function Medicines() {
                         + Batch
                       </button>
                       <button
-                        onClick={() => setViewingItemBatches(item)}
+                        onClick={() => openDetails(item)}
                         className="btn btn-secondary"
                         style={{ padding: '4px 7px', fontSize: '11px' }}
                         title="View Batches"
@@ -1064,7 +1155,7 @@ export default function Medicines() {
                       </button>
                       {isLowStockAlert(item) && (
                         <button
-                          onClick={() => setAlertDetailItem(item)}
+                          onClick={() => openDetails(item, true)}
                           className="btn"
                           style={{
                             padding: '4px 8px',
@@ -1094,6 +1185,12 @@ export default function Medicines() {
           </tbody>
         </table>
       </div>
+
+      {!loading && <PaginationBar currentPage={page} totalItems={matchingCount} pageSize={PAGE_SIZE}
+        itemLabel="medicines" onPageChange={next => {
+          setPage(next);
+          table.current?.scrollIntoView({block: 'start'});
+        }} />}
 
       {/* Modal: Low Stock Alert Detail */}
       {alertDetailItem && (
@@ -2383,7 +2480,9 @@ export default function Medicines() {
                 </div>
 
                 <div
-                  onClick={() => {
+                  onClick={async () => {
+                    const book1Medicines = await import('../data/book1Medicines.json').then(m => m.default).catch(() => null);
+                    if (!book1Medicines) return alert('Could not load Book1. Please retry.');
                     setPreviewItems(book1Medicines);
                     setSuccessMsg(`Loaded ${book1Medicines.length} medicines from Book1.xlsx`);
                     setTimeout(() => setSuccessMsg(null), 3000);
