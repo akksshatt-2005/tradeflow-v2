@@ -1110,7 +1110,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                           color: 'var(--text-secondary, #64748b)'
                         }}
                       >
-                        ({selectedReturnItem.unit}, 1 Strip = {selectedReturnItem.conversionFactor || 1} Tabs)
+                        ({selectedReturnItem.unit}, 1 Strip = {selectedReturnBatch?.conversionFactor || selectedReturnItem.conversionFactor || 1} Tabs)
                       </span>
                     </div>
                     <button
@@ -1193,7 +1193,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                                     : 'var(--text-primary, #0f172a)'
                                 }}
                               >
-                                Batch: {b.batchNumber}
+                                Batch: {b.batchNumber} • 1×{b.conversionFactor || selectedReturnItem.conversionFactor}
                               </div>
                               <div
                                 style={{

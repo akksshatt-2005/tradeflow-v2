@@ -39,6 +39,7 @@ interface SupplierParty {
 interface MedicineBatch {
   id: string;
   batchNumber: string;
+  conversionFactor?: number;
   expiryDate: string;
   mrp: number;
   ptr?: number;
@@ -253,7 +254,7 @@ export default function CreditNotes() {
 
       // Map existing lines
       const mappedLines: CNLineItem[] = cn.items.map(i => {
-        const factor = 10;
+        const factor = Number(i.pack?.match(/^(?:1\s*[*xX×]\s*)?(\d+)/)?.[1]) || 1;
         return {
           id: i.id,
           itemId: i.itemId || '',
@@ -261,7 +262,7 @@ export default function CreditNotes() {
           batchId: i.batchId || '',
           batchNumber: i.batchNumber,
           expiryDate: i.expiryDate ? i.expiryDate.split('T')[0] : '',
-          pack: i.pack || '1*10',
+          pack: i.pack || `1*${factor}`,
           conversionFactor: factor,
           strips: i.strips,
           looseQty: i.looseQty,
@@ -330,7 +331,7 @@ export default function CreditNotes() {
       return;
     }
 
-    const factor = selectedMedToAdd.conversionFactor || 1;
+    const factor = batch.conversionFactor || selectedMedToAdd.conversionFactor || 1;
     const strips = Math.max(0, parseInt(String(tempStrips || 0)) || 0);
     const loose = Math.max(0, parseInt(String(tempLoose || 0)) || 0);
     const totalUnits = (strips * factor) + loose;
@@ -399,6 +400,7 @@ export default function CreditNotes() {
         items: formItems.map(item => ({
           itemId: item.itemId,
           batchId: item.batchId,
+          quantity: item.quantity,
           strips: item.strips,
           looseQty: item.looseQty,
           returnRate: item.returnRate,
@@ -985,7 +987,7 @@ export default function CreditNotes() {
                       <div>
                         <strong style={{ color: '#312e81' }}>{selectedMedToAdd.name}</strong>
                         <span style={{ fontSize: '0.75rem', color: '#6366f1', marginLeft: '6px' }}>
-                          Pack: 1 Strip = {selectedMedToAdd.conversionFactor || 1} Tabs
+                          Pack: 1 Strip = {selectedMedToAdd.batches?.find(b => b.id === selectedBatchId)?.conversionFactor || selectedMedToAdd.conversionFactor || 1} Tabs
                         </span>
                       </div>
                       <button
@@ -1031,7 +1033,7 @@ export default function CreditNotes() {
                                 : 'N/A';
                               return (
                                 <option key={b.id} value={b.id}>
-                                  Batch: {b.batchNumber} • Exp: {expDateFormatted} • Stk: {b.currentStock}
+                                  Batch: {b.batchNumber} • 1×{b.conversionFactor || selectedMedToAdd.conversionFactor} • Exp: {expDateFormatted} • Stk: {b.currentStock}
                                 </option>
                               );
                             })

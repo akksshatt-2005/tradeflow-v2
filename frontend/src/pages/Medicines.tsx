@@ -45,6 +45,9 @@ interface MedicineItem {
   gstRate: number;
   unit: string;
   conversionFactor: number;
+  stockPacks?: number;
+  packSizes?: number[];
+  low?: boolean;
   minStockLevel: number;
   totalStock: number;
   activeBatchesCount: number;
@@ -84,16 +87,10 @@ export default function Medicines() {
     return rawMin > 0 ? rawMin : 10;
   };
 
-  const getMinStockInBaseUnits = (item: MedicineItem) => {
-    const minStrips = getEffectiveMinStock(item);
-    const factor = item.conversionFactor && item.conversionFactor > 1 ? item.conversionFactor : 1;
-    return minStrips * factor;
-  };
-
-  const isLowStockAlert = (item: MedicineItem) => {
-    const minBase = getMinStockInBaseUnits(item);
-    return item.totalStock <= minBase;
-  };
+  const sizes = (item: MedicineItem) => item.packSizes?.length ? item.packSizes : [item.conversionFactor];
+  const needsBatch = (item: MedicineItem) => sizes(item).some(size => size !== item.conversionFactor);
+  const packs = (item: MedicineItem) => item.stockPacks ?? item.totalStock / Math.max(1, item.conversionFactor);
+  const isLowStockAlert = (item: MedicineItem) => item.low ?? (packs(item) <= getEffectiveMinStock(item));
 
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
@@ -200,10 +197,11 @@ export default function Medicines() {
         'Manufacturer': item.manufacturer || '',
         'HSN Code': item.hsnCode,
         'GST Rate (%)': item.gstRate,
-        'Packaging': item.conversionFactor > 1 ? `1*${item.conversionFactor}` : '1*1',
+        'Packaging': sizes(item).map(n => '1*' + n).join(', '),
         'Base Unit': item.unit,
-        'Tablets per Pack': item.conversionFactor,
-        'In Stock (Packs)': item.totalStock,
+        'Tablets per Pack': sizes(item).join(', '),
+        'In Stock (Packs)': packs(item),
+        'In Stock (Base Units)': item.totalStock,
         'Active Batches': item.activeBatchesCount,
         'Min Alert Level': `${getEffectiveMinStock(item)} ${item.conversionFactor > 1 ? 'Strips' : (item.unit || 'Units')}`
       }));
@@ -452,6 +450,8 @@ export default function Medicines() {
       });
       if (request.signal.aborted) return;
       detail.activeBatchesCount = detail.batches.filter(b => b.currentStock > 0).length;
+      detail.packSizes = [...new Set(detail.batches.map(b => b.conversionFactor ?? detail.conversionFactor))];
+      detail.stockPacks = detail.batches.reduce((n,b) => n + b.currentStock / (b.conversionFactor || detail.conversionFactor || 1), 0);
       if (alert) setAlertDetailItem(detail);
       else setViewingItemBatches(detail);
     } catch (err: any) {
@@ -684,7 +684,7 @@ export default function Medicines() {
         unit: editUnit.trim().toUpperCase(),
         conversionFactor: factor,
         minStockLevel: parseInt(editMinStock) || 0,
-        adjustedStock: adjustedUnits
+        adjustedStock: !needsBatch(editingItem) && factor === editingItem.conversionFactor && adjustedUnits !== editingItem.totalStock ? adjustedUnits : undefined
       }, {
         companyId: activeCompany.id
       });
@@ -1056,9 +1056,7 @@ export default function Medicines() {
                       display: 'inline-flex',
                       alignItems: 'center'
                     }}>
-                      {item.conversionFactor > 1 
-                        ? `1*${item.conversionFactor} (${item.conversionFactor} Tabs/Strip)` 
-                        : `1*1 (1 ${item.unit || 'Unit'})`}
+                      {sizes(item).map(n => '1*' + n).join(' · ')}
                     </span>
                   </td>
                   <td style={{ padding: '12px 16px', textAlign: 'right' }}>
@@ -1067,7 +1065,7 @@ export default function Medicines() {
                       color: isLowStockAlert(item) ? 'var(--status-danger)' : 'var(--status-success)',
                       fontSize: '13px'
                     }}>
-                      {item.conversionFactor > 1 ? (
+                      {needsBatch(item) ? `${+packs(item).toFixed(3)} packs` : item.conversionFactor > 1 ? (
                         (() => {
                           const isNeg = item.totalStock < 0;
                           const abs = Math.abs(item.totalStock);
@@ -1171,7 +1169,7 @@ export default function Medicines() {
                             gap: '4px',
                             boxShadow: '0 1px 3px rgba(220, 38, 38, 0.15)'
                           }}
-                          title={`⚠️ Low Stock Alert: Current stock (${item.conversionFactor > 1 ? (item.totalStock / item.conversionFactor).toFixed(1) + ' Strips' : item.totalStock}) is at or below Min Alert Level (${getEffectiveMinStock(item)} ${item.conversionFactor > 1 ? 'Strips' : (item.unit || 'Units')}). Click for details.`}
+                          title={`⚠️ Low Stock Alert: Current stock (${item.conversionFactor > 1 ? packs(item).toFixed(1) + ' Strips' : item.totalStock}) is at or below Min Alert Level (${getEffectiveMinStock(item)} ${item.conversionFactor > 1 ? 'Strips' : (item.unit || 'Units')}). Click for details.`}
                         >
                           <AlertTriangle size={12} color="#dc2626" />
                           <span>Stock Alert</span>
@@ -1262,12 +1260,12 @@ export default function Medicines() {
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>CURRENT STOCK</div>
                   <div style={{ fontSize: '18px', fontWeight: 800, color: '#dc2626', marginTop: '4px' }}>
-                    {alertDetailItem.conversionFactor > 1 
-                      ? `${(alertDetailItem.totalStock / alertDetailItem.conversionFactor).toFixed(1)} Str`
+                    {alertDetailItem.conversionFactor > 1
+                      ? `${packs(alertDetailItem).toFixed(1)} Str`
                       : `${alertDetailItem.totalStock} ${alertDetailItem.unit || 'Units'}`}
                   </div>
                   <div style={{ fontSize: '10px', color: '#64748b' }}>
-                    {alertDetailItem.conversionFactor > 1 
+                    {alertDetailItem.conversionFactor > 1
                       ? `${alertDetailItem.totalStock} Total Tablets`
                       : 'Available In Stock'}
                   </div>
@@ -1279,7 +1277,7 @@ export default function Medicines() {
                     {getEffectiveMinStock(alertDetailItem)} {alertDetailItem.conversionFactor > 1 ? 'Strips' : (alertDetailItem.unit || 'Units')}
                   </div>
                   <div style={{ fontSize: '10px', color: '#64748b' }}>
-                    {alertDetailItem.conversionFactor > 1 
+                    {!needsBatch(alertDetailItem) && alertDetailItem.conversionFactor > 1
                       ? `(${ getEffectiveMinStock(alertDetailItem) * alertDetailItem.conversionFactor } Tablets)`
                       : 'Threshold Level'}
                   </div>
@@ -1288,8 +1286,8 @@ export default function Medicines() {
                 <div style={{ textAlign: 'center' }}>
                   <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>SHORTFALL DEFICIT</div>
                   <div style={{ fontSize: '18px', fontWeight: 800, color: '#e11d48', marginTop: '4px' }}>
-                    {alertDetailItem.conversionFactor > 1 
-                      ? `${(Math.min(0, alertDetailItem.totalStock - (getEffectiveMinStock(alertDetailItem) * alertDetailItem.conversionFactor)) / alertDetailItem.conversionFactor).toFixed(1)} Str`
+                    {alertDetailItem.conversionFactor > 1
+                      ? `${Math.min(0, packs(alertDetailItem) - getEffectiveMinStock(alertDetailItem)).toFixed(2)} Str`
                       : `${Math.min(0, alertDetailItem.totalStock - getEffectiveMinStock(alertDetailItem))} ${alertDetailItem.unit || 'Units'}`}
                   </div>
                   <div style={{ fontSize: '10px', color: '#e11d48', fontWeight: 600 }}>Below Min Threshold</div>
@@ -1312,7 +1310,7 @@ export default function Medicines() {
                     {alertDetailItem.batches.map(b => (
                       <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '6px 8px', background: '#f8fafc', borderRadius: '4px' }}>
                         <div>
-                          <strong>{b.batchNumber}</strong>
+                          <strong>{b.batchNumber}</strong> · 1×{b.conversionFactor ?? alertDetailItem.conversionFactor}
                           <span style={{ color: '#64748b', marginLeft: '6px' }}>Exp: {new Date(b.expiryDate).toLocaleDateString()}</span>
                         </div>
                         <div style={{ fontWeight: 600, color: b.currentStock <= 0 ? '#dc2626' : '#0f172a' }}>
@@ -2061,8 +2059,8 @@ export default function Medicines() {
                 <input
                   type="number"
                   min="1"
-                  value={editBatchPackFactor}
-                  onChange={(e) => setEditBatchPackFactor(e.target.value)}
+                  readOnly value={editBatchPackFactor}
+                  title="Pack size is locked for existing batches"
                   className="input"
                 />
               </div>
@@ -2329,7 +2327,7 @@ export default function Medicines() {
                 </div>
               </div>
 
-              {/* Current Stock & Direct Adjustment in Edit Modal */}
+              {needsBatch(editingItem) || Number(editConversion) !== editingItem.conversionFactor ? <p>Adjust stock on the individual batch.</p> : (
               <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                   <label className="form-label" style={{ margin: 0, fontWeight: 700, color: '#1e293b' }}>
@@ -2368,8 +2366,8 @@ export default function Medicines() {
                 </div>
                 <div style={{ fontSize: '11px', color: '#64748b', marginTop: '6px' }}>
                   💡 <em>Directly update your strips and loose tablets. Saving will automatically recalculate total base units and log an audit adjustment.</em>
-                </div>
               </div>
+              </div>)}
               </div>
 
               <div className="modal-footer">

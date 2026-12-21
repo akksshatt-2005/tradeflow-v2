@@ -48,6 +48,7 @@ interface MedicineItem {
   batches?: Array<{
     id: string;
     batchNumber: string;
+    conversionFactor?: number;
     expiryDate: string;
     mrp: number;
     ptr: number;
@@ -74,6 +75,8 @@ interface PurchaseRow {
   mrp: string; // MRP
   pts?: string;
   pack?: string;
+  packEntered?: boolean;
+  ratesEntered?: boolean;
   sku?: string;
   isNewCatalog?: boolean;
 }
@@ -109,6 +112,7 @@ export default function NewPurchase({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const saveInFlight = useRef(false);
 
   // Active Row Focus for Footer Inspection HUD
   const [activeRowIndex, setActiveRowIndex] = useState<number>(0);
@@ -384,20 +388,6 @@ export default function NewPurchase({
     fetchInitialData();
   }, [activeCompany?.id, editingPurchaseId]);
 
-  // Keyboard shortcut listener (F2: Save, F4: Quick Add Med)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F2') {
-        e.preventDefault();
-        handleSubmit();
-      } else if (e.key === 'F4') {
-        e.preventDefault();
-        setShowAddMedicineModal(true);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [rows, selectedSupplierId, partyBillNo, billDate, paidAmount, paymentMode]);
 
   const fetchInitialData = async () => {
     if (!activeCompany) return;
@@ -432,7 +422,7 @@ export default function NewPurchase({
               const yyyy = isNaN(expDate.getTime()) ? String(new Date().getFullYear() + 2).slice(-2) : String(expDate.getUTCFullYear()).slice(-2);
 
               const itemFactor = pi.conversionFactor || pi.item?.conversionFactor || 10;
-              const packStr = pi.pack || (itemFactor > 1 ? `1*${itemFactor}` : '1*10');
+              const packStr = /^\d/.test(pi.pack?.trim() || '') ? pi.pack.trim() : `1*${itemFactor}`;
               const factor = pi.pack ? parseRowPackFactor(packStr) : itemFactor;
               let formattedQty = String(pi.quantity || 1);
               let formattedFree = String(pi.freeQuantity || 0);
@@ -465,7 +455,7 @@ export default function NewPurchase({
                 freeQuantity: formattedFree,
                 purchaseRate: String(pi.purchaseRate || 0),
                 discountPercent: String(pi.discountPercent || 0),
-                gstRate: String(pi.gstRate || 5),
+                gstRate: String(pi.gstRate ?? 5),
                 mrp: String(pi.mrp || 0),
                 pts: String(pi.mrp || 0),
                 isNewCatalog: false
@@ -502,13 +492,30 @@ export default function NewPurchase({
   const handleRowChange = (index: number, field: keyof PurchaseRow, value: any) => {
     setRows(prev => {
       const updated = [...prev];
-      updated[index] = { ...updated[index], [field]: value };
+      const row = { ...updated[index], [field]: value };
+      updated[index] = row;
+      if (['purchaseRate', 'mrp', 'pts'].includes(field)) row.ratesEntered = true;
+      if (field === 'pack') row.packEntered = true;
+      if (!editingPurchaseId && (field === 'batchNumber' || field === 'pack')) {
+        const med = medicines.find(m => m.id === row.itemId);
+        if (med) {
+          const batch = med.batches?.find(b => b.batchNumber.toUpperCase() === row.batchNumber.trim().toUpperCase());
+          if (!row.packEntered) row.pack = `1*${batch?.conversionFactor ?? med.conversionFactor}`;
+          if (!row.ratesEntered) {
+            const factor = parseRowPackFactor(row.pack);
+            const source = [batch, ...(med.batches || [])].find(b => b && (b.conversionFactor ?? med.conversionFactor) === factor);
+            row.purchaseRate = String(source?.ptr ?? '');
+            row.mrp = String(source?.mrp ?? '');
+            row.pts = String(source?.pts ?? '');
+          }
+        }
+      }
       return updated;
     });
   };
 
   const handleSelectExistingMedicine = (index: number, med: MedicineItem) => {
-    const latestBatch = med.batches && med.batches.length > 0 ? med.batches[0] : null;
+    const latestBatch = med.batches?.find(b => (b.conversionFactor ?? med.conversionFactor) === med.conversionFactor);
     const existingMrp = latestBatch?.mrp ? String(latestBatch.mrp) : '';
     const existingPtr = latestBatch?.ptr ? String(latestBatch.ptr) : '';
     const existingPts = latestBatch?.pts ? String(latestBatch.pts) : '';
@@ -517,7 +524,7 @@ export default function NewPurchase({
       const updated = [...prev];
       updated[index] = {
         ...updated[index],
-        itemId: med.id,
+        itemId: med.id, packEntered: false, ratesEntered: false,
         medicineName: med.name,
         genericName: med.genericName || '',
         manufacturer: med.manufacturer || '',
@@ -592,7 +599,7 @@ export default function NewPurchase({
         genericName: newMedForm.genericName.trim() || null,
         manufacturer: newMedForm.manufacturer.trim() || null,
         hsnCode: newMedForm.hsnCode || '3004',
-        gstRate: Number(newMedForm.gstRate) || 5,
+        gstRate: Number(newMedForm.gstRate ?? 5),
         unit: newMedForm.unit || 'STRIP',
         conversionFactor: Number(newMedForm.conversionFactor) || 1
       }, {
@@ -615,7 +622,7 @@ export default function NewPurchase({
             hsnCode: createdMed.hsnCode || '3004',
             sku: createdMed.sku,
             pack: createdMed.conversionFactor > 1 ? `1*${createdMed.conversionFactor}` : `1*1 (${createdMed.unit || 'Unit'})`,
-            gstRate: String(createdMed.gstRate || 5),
+            gstRate: String(createdMed.gstRate ?? 5),
             purchaseRate: String(newMedForm.defaultPtr || 100),
             mrp: String(newMedForm.defaultMrp || 140),
             pts: String(newMedForm.defaultPts || 120),
@@ -651,9 +658,9 @@ export default function NewPurchase({
 
   const parseRowPackFactor = (packStr?: string) => {
     if (!packStr) return 10;
-    const match = packStr.match(/^(\d+)\s*[\*xX]\s*(\d+)/);
+    const match = packStr.trim().match(/^(\d+)\s*[\*xX×]\s*(\d+)/);
     if (match) return parseInt(match[2]) || 1;
-    const single = packStr.match(/^(\d+)/);
+    const single = packStr.trim().match(/^(\d+)/);
     if (single) return parseInt(single[1]) || 10;
     return 1;
   };
@@ -736,7 +743,7 @@ export default function NewPurchase({
   const activeMedicine = medicines.find(m => m.id === activeRow?.itemId);
 
   const handleSubmit = async () => {
-    if (!activeCompany) return;
+    if (!activeCompany || submitting || saveInFlight.current) return;
     if (!selectedSupplierId) {
       setError('Please select a Party Name');
       return;
@@ -746,16 +753,39 @@ export default function NewPurchase({
       return;
     }
 
-    // Validate rows
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i];
+    // Enter on the last MRP opens a fresh line. Never discard a partially entered line.
+    const billRows = rows.slice();
+    while (billRows.length > 1) {
+      const last = billRows[billRows.length - 1];
+      const blank = createEmptyRow(last.id);
+      if ((Object.keys(blank) as (keyof PurchaseRow)[]).some(key => last[key] !== blank[key])) break;
+      billRows.pop();
+    }
+    for (let i = 0; i < billRows.length; i++) {
+      const r = billRows[i];
       const medName = (r.medicineName || '').trim();
       if (!r.itemId && !medName) {
         setError(`Row #${i + 1}: Please enter or select a medicine name`);
         return;
       }
+      const pack = r.pack?.trim() || '';
+      if (!/^(?:[1-9]\d*\s*[*xX×]\s*)?[1-9]\d*(?:\s*[a-zA-Z]+|\s*\([^)]+\)|'S)?$/i.test(pack)) {
+        setError(`Row #${i + 1}: Enter a valid pack such as 1*15`);
+        return;
+      }
       if (!r.batchNumber.trim()) {
         setError(`Row #${i + 1}: Please enter a valid batch number for ${medName || 'item'}`);
+        return;
+      }
+      const med = medicines.find(m => m.id === r.itemId);
+      const existing = med?.batches?.find(b => b.batchNumber.toUpperCase() === r.batchNumber.trim().toUpperCase());
+      const expected = existing?.conversionFactor ?? med?.conversionFactor;
+      if (existing && expected && parseRowPackFactor(pack) !== expected) {
+        setError(`Row #${i + 1}: Batch ${existing.batchNumber} uses 1×${expected}. Check the batch number and pack on the bill.`);
+        return;
+      }
+      if (med && parseRowPackFactor(pack) !== med.conversionFactor && (!r.purchaseRate || !r.mrp)) {
+        setError(`Row #${i + 1}: Enter the purchase rate and MRP for this pack.`);
         return;
       }
       const qty = parseFloat(r.quantity) || 0;
@@ -766,10 +796,11 @@ export default function NewPurchase({
     }
 
     try {
+      saveInFlight.current = true;
       setSubmitting(true);
       setError(null);
 
-      const items = rows.map(r => {
+      const items = billRows.map(r => {
         let rawM = parseInt(String(r.expiryMonth || '').replace(/\D/g, ''), 10) || 12;
         let rawY = parseInt(String(r.expiryYear || '').replace(/\D/g, ''), 10) || (new Date().getFullYear() + 2);
 
@@ -805,7 +836,7 @@ export default function NewPurchase({
           genericName: r.genericName?.trim() || undefined,
           manufacturer: r.manufacturer?.trim() || undefined,
           hsnCode: r.hsnCode?.trim() || '3004',
-          pack: r.pack || '1*10',
+          pack: r.pack!.trim(),
           conversionFactor: parseRowPackFactor(r.pack),
           batchNumber: r.batchNumber.trim().toUpperCase(),
           expiryDate,
@@ -815,7 +846,7 @@ export default function NewPurchase({
           mrp: parseFloat(r.mrp || '') || parseFloat(r.purchaseRate || '') || 0,
           pts: parseFloat(r.pts || '') || parseFloat(r.mrp || '') || parseFloat(r.purchaseRate || '') || 0,
           discountPercent: parseFloat(r.discountPercent || '') || 0,
-          gstRate: parseFloat(r.gstRate || '') || 5
+          gstRate: parseFloat(r.gstRate || '5')
         };
       });
 
@@ -851,6 +882,7 @@ export default function NewPurchase({
       console.error('Purchase error:', err);
       setError(err.response?.data?.error || err.message || 'Failed to record purchase entry');
     } finally {
+      saveInFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -889,7 +921,7 @@ export default function NewPurchase({
 
       if (e.key === 'F2') {
         e.preventDefault();
-        if (!submitting) {
+        if (!submitting && !e.repeat) {
           handleSubmit();
         }
       } else if (e.key === 'F4') {
@@ -911,25 +943,7 @@ export default function NewPurchase({
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [
-    showAddMedicineModal,
-    showAddSupplierModal,
-    submitting,
-    activeCompany,
-    selectedSupplierId,
-    partyBillNo,
-    rows,
-    activeRowIndex,
-    editingPurchaseId,
-    entryDate,
-    billDate,
-    purchaseType,
-    paymentMode,
-    paidAmount,
-    notes,
-    entryNo
-  ]);
-
+  });
   // Keep highlighted medicine cleanly and comfortably in view within inward line items dropdown
   useEffect(() => {
     if (activeSearchRowIndex !== null && searchDropdownRef.current) {
@@ -1488,7 +1502,7 @@ export default function NewPurchase({
                             }
                             const exactMatch = medicines.find(m => (m.name || '').toLowerCase() === val.trim().toLowerCase());
                             if (exactMatch) {
-                              const latestBatch = exactMatch.batches && exactMatch.batches.length > 0 ? exactMatch.batches[0] : null;
+                              const latestBatch = exactMatch.batches?.find(b => (b.conversionFactor ?? exactMatch.conversionFactor) === exactMatch.conversionFactor);
                               const existingMrp = latestBatch?.mrp ? String(latestBatch.mrp) : '';
                               const existingPtr = latestBatch?.ptr ? String(latestBatch.ptr) : '';
                               const existingPts = latestBatch?.pts ? String(latestBatch.pts) : '';
@@ -1496,7 +1510,7 @@ export default function NewPurchase({
                                 const updated = [...prev];
                                 updated[idx] = {
                                   ...updated[idx],
-                                  itemId: exactMatch.id,
+                                  itemId: exactMatch.id, packEntered: false, ratesEntered: false,
                                   medicineName: exactMatch.name,
                                   genericName: exactMatch.genericName || '',
                                   manufacturer: exactMatch.manufacturer || '',
@@ -1645,7 +1659,7 @@ export default function NewPurchase({
                           )}
 
                           {filteredMedicines.map((med, mIdx) => {
-                            const latestB = med.batches && med.batches.length > 0 ? med.batches[0] : null;
+                            const latestB = med.batches?.find(b => (b.conversionFactor ?? med.conversionFactor) === med.conversionFactor);
                             const isSelected = mIdx === medDropdownIndex;
                             const totalStock = med.totalStock ?? (med.batches || []).reduce((s, b) => s + (b.currentStock || 0), 0) ?? 0;
                             return (
@@ -1720,7 +1734,7 @@ export default function NewPurchase({
                       <input
                         type="text"
                         placeholder="1*10"
-                        value={row.pack || '1*10'}
+                        value={row.pack || ''}
                         onFocus={e => {
                           setActiveRowIndex(idx);
                           e.target.select();
@@ -2243,7 +2257,7 @@ export default function NewPurchase({
                   <input
                     type="text"
                     placeholder="1*10"
-                    value={activeRow?.pack || '1*10'}
+                    value={activeRow?.pack || ''}
                     onChange={e => handleRowChange(activeRowIndex, 'pack', e.target.value)}
                     style={{ width: '70px', padding: '0.2rem 0.4rem', background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '4px', color: 'var(--text-primary)', fontSize: '0.8rem', fontWeight: '700', textAlign: 'center' }}
                   />

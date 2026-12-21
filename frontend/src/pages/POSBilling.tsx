@@ -367,7 +367,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
               const strips = i.strips || 0;
               const loose = i.looseQty || 0;
-              const factor = matchedBatch?.conversionFactor || matchedItem?.conversionFactor || 1;
+              const factor = matchedBatch?.conversionFactor || i.conversionFactor || matchedItem?.conversionFactor || 1;
               const unitPrice = Number(i.unitPrice || 0);
               const discPct = Number(i.discountPercent || 0);
               const gstRate = Number(i.gstRate || 0);
@@ -383,7 +383,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 medicineName: i.medicineName || i.item?.name || matchedItem?.name || 'Medicine Item',
                 genericName: i.genericName || i.item?.genericName || matchedItem?.genericName || '',
                 sku: i.sku || i.item?.sku || matchedItem?.sku || '',
-                pack: i.pack || '10 TAB',
+                pack: i.pack || `${factor} TAB`,
                 conversionFactor: factor,
                 batchId: i.batchId || i.batch?.id || matchedBatch?.id || '',
                 batchNumber: i.batchNumber || i.batch?.batchNumber || matchedBatch?.batchNumber || 'BATCH',
@@ -1611,7 +1611,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                             )}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {med.genericName ? `${med.genericName} • ` : ''}Pack: {med.conversionFactor > 1 ? `${med.conversionFactor}T` : med.unit} {med.gstRate !== undefined ? `• GST: ${med.gstRate}%` : ''}
+                            {med.genericName ? `${med.genericName} • ` : ''}Pack: {[...new Set(med.batches?.map(b => b.conversionFactor || med.conversionFactor))].map(n => '1×' + n).join(', ') || '1×' + med.conversionFactor} {med.gstRate !== undefined ? `• GST: ${med.gstRate}%` : ''}
                           </div>
                         </div>
                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -1762,7 +1762,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                             fontSize: '0.85rem',
                             whiteSpace: 'nowrap'
                           }}>
-                            <span>{item.batchNumber}</span>
+                            <span>{item.batchNumber} · 1×{item.conversionFactor}</span>
                             <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: '500' }}>
                               ({item.currentStock ?? medicine?.batches?.[0]?.currentStock ?? 0} {(item.conversionFactor || medicine?.conversionFactor || 1) > 1 ? `(${Math.floor((item.currentStock || 0) / (item.conversionFactor || medicine?.conversionFactor || 1))} Str)` : 'units'})
                             </span>

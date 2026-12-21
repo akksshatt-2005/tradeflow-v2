@@ -73,6 +73,7 @@ interface MedicineItem {
   batches: Array<{
     id: string;
     batchNumber: string;
+    conversionFactor?: number;
     expiryDate: string;
     mrp: number;
     ptr: number;
@@ -183,6 +184,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
   }, [settingsModalOpen, licenseModalOpen, showSupplierReturnModal, showReturnModal, switcherOpen]);
   const [tempSuppStrips, setTempSuppStrips] = useState<number>(1);
   const [tempSuppLoose, setTempSuppLoose] = useState<number>(0);
+  const supplierPack = selectedSuppMed?.batches?.find(b => b.id === selectedSuppBatchId)?.conversionFactor || selectedSuppMed?.conversionFactor || 1;
   const [tempSuppRate, setTempSuppRate] = useState<number>(0);
   const [submittingSuppReturn, setSubmittingSuppReturn] = useState(false);
   const [suppReturnSuccessMsg, setSuppReturnSuccessMsg] = useState<string | null>(null);
@@ -368,7 +370,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
     const b = selectedSuppMed.batches.find(batch => batch.id === selectedSuppBatchId);
     if (!b) return;
 
-    const factor = selectedSuppMed.conversionFactor || 1;
+    const factor = b.conversionFactor || selectedSuppMed.conversionFactor || 1;
     const totalUnits = (tempSuppStrips * factor) + tempSuppLoose;
     if (totalUnits <= 0) {
       setSuppReturnError('Please enter a return quantity greater than 0.');
@@ -463,6 +465,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
           strips: item.strips,
           looseQty: item.looseQty,
           returnRate: item.ratePerStrip,
+          quantity: item.strips * item.conversionFactor + item.looseQty,
           ratePerStrip: item.ratePerStrip
         }))
       }, {
@@ -1540,7 +1543,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                     <div>
                       <strong style={{ color: '#312e81', fontSize: '0.95rem' }}>{selectedSuppMed.name}</strong>
                       <span style={{ fontSize: '0.75rem', color: '#6366f1', marginLeft: '8px' }}>
-                        Pack: 1 Strip = {selectedSuppMed.conversionFactor > 1 ? `${selectedSuppMed.conversionFactor} Tabs` : selectedSuppMed.unit}
+                        Pack: 1 Strip = {supplierPack > 1 ? `${supplierPack} Tabs` : selectedSuppMed.unit}
                       </span>
                     </div>
                     <button
@@ -1588,7 +1591,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                             </div>
                             <div>
                               <span style={{ color: '#16a34a', fontWeight: 700 }}>
-                                Stock: {b.currentStock} units ({Math.floor(b.currentStock / (selectedSuppMed.conversionFactor || 1))} Strips)
+                                Stock: {b.currentStock} units ({Math.floor(b.currentStock / (b.conversionFactor || selectedSuppMed.conversionFactor || 1))} Strips)
                               </span>
                               <span style={{ color: '#64748b', marginLeft: '10px' }}>PTR: ₹{Number(b.ptr || b.pts || b.mrp).toFixed(2)}</span>
                             </div>
