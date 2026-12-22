@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import api, { setAccessToken, setStoredRefreshToken, getStoredRefreshToken, prewarmServer, waitForDatabase, restoreSession } from '../api/client';
+import api, { setAccessToken, setStoredRefreshToken, getStoredRefreshToken, prewarmServer, waitForDatabase, restoreSession, loadSessionCompanies } from '../api/client';
 
 export interface User {
   id: string;
@@ -40,6 +40,9 @@ interface AuthContextType {
   loading: boolean;
   connectionFailed: boolean;
   connectionStep: string;
+  elapsed: number;
+  canRetry: boolean;
+  willRetry: boolean;
   reconnect: () => void;
   showLogin: () => void;
   login: (username: string, password: string) => Promise<void>;
@@ -64,6 +67,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [activeCompany, setActiveCompany] = useState<Company | null>(null);
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [connectionStep, setConnectionStep] = useState('Checking the server and database…');
+  const [elapsed, setElapsed] = useState(0);
+  const [canRetry, setCanRetry] = useState(false);
+  const [autoRetries, setAutoRetries] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [manualLogin, setManualLogin] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -83,23 +89,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { signal } = controller;
     setLoading(true);
     setConnectionFailed(false);
+    setElapsed(0);
+    setCanRetry(true);
     setConnectionStep('Checking the server and database…');
+    const started = Date.now();
+    let deadline = started + 90000;
+    // A background tab may pause browser timers. Check wall time on return too.
+    const tick = () => {
+      if (signal.aborted) return;
+      const now = Date.now();
+      setElapsed(Math.floor((now - started) / 1000));
+      if (now >= deadline) {
+        controller.abort();
+        setAccessToken(null);
+        setConnectionFailed(true);
+        setLoading(false);
+        stopClock();
+      }
+    };
+    const clock = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('pageshow', tick);
+    const stopClock = () => {
+      window.clearInterval(clock);
+      document.removeEventListener('visibilitychange', tick);
+      window.removeEventListener('pageshow', tick);
+    };
 
     const initSession = async () => {
       try {
         await waitForDatabase(signal);
         signal.throwIfAborted();
+        // Don't offer a restart during a single-use token exchange.
+        setCanRetry(false);
+        deadline = Date.now() + 45000;
         setConnectionStep('Restoring your session…');
         const refreshData = await restoreSession(signal);
         if (!refreshData || signal.aborted) return;
-        setConnectionStep('Loading your companies…');
-        const compData = await api.get('/companies/mine', {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]), isRetry: true
-        });
+        setCanRetry(true);
+        deadline = Date.now() + 25000;
+        const userComps: Company[] = await loadSessionCompanies(signal, setConnectionStep);
         signal.throwIfAborted();
-        if (!Array.isArray(compData?.companies)) throw new Error('Invalid company response');
         setUser(refreshData.user);
-        const userComps: Company[] = compData.companies || [];
         setCompanies(userComps);
 
         // Rule C4: Validate cached company against fresh list
@@ -130,24 +161,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setConnectionFailed(true);
         }
       } finally {
+        stopClock();
         if (!signal.aborted) setLoading(false);
       }
     };
 
     initSession();
-    return () => controller.abort();
+    return () => { stopClock(); controller.abort(); };
   }, [attempt, manualLogin]);
 
   useEffect(() => {
     if (!connectionFailed) return;
     const retry = () => setAttempt(n => n + 1);
-    const timer = window.setTimeout(retry, 10000);
+    const timer = autoRetries < 2 ? window.setTimeout(() => {
+      setAutoRetries(n => n + 1);
+      retry();
+    }, 10000) : undefined;
     window.addEventListener('online', retry);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('online', retry);
     };
-  }, [connectionFailed]);
+  }, [connectionFailed, autoRetries]);
 
   useEffect(() => {
 
@@ -288,7 +323,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         connectionFailed,
         connectionStep,
-        reconnect: () => setAttempt(n => n + 1),
+        elapsed,
+        canRetry,
+        willRetry: autoRetries < 2,
+        reconnect: () => { setAutoRetries(0); setAttempt(n => n + 1); },
         showLogin: () => setManualLogin(true),
         login,
         signup,

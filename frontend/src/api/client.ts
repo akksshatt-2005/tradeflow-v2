@@ -44,6 +44,42 @@ export async function waitForDatabase(signal: AbortSignal) {
   throw new Error('Database is still waking up');
 }
 
+// Only the read-only company lookup can switch routes with an existing token.
+// Never replay token rotation or business writes as part of this retry loop.
+export async function loadSessionCompanies(signal: AbortSignal, progress: (step: string) => void) {
+  const routes = [...new Set([API_BASE_URL, preferredApi, configuredApi])];
+  const token = getAccessToken();
+  if (!token) throw Object.assign(new Error('Session expired'), { status: 401 });
+  for (let i = 0; i < 3; i++) {
+    signal.throwIfAborted();
+    const base = routes[i % routes.length];
+    const attempt = new AbortController();
+    const timer = window.setTimeout(() => attempt.abort(), 7000);
+    try {
+      progress(i ? `Loading your companies… Attempt ${i + 1} of 3` : 'Loading your companies…');
+      const response = await fetch(base + '/companies/mine', {
+        cache: 'no-store',
+        headers: { Authorization: 'Bearer ' + token },
+        signal: AbortSignal.any([signal, attempt.signal])
+      });
+      if (!response.ok) throw Object.assign(new Error('Company lookup failed'), { status: response.status });
+      const data = await response.json();
+      signal.throwIfAborted();
+      attempt.signal.throwIfAborted();
+      if (!Array.isArray(data?.companies)) throw new Error('Invalid company response');
+      API_BASE_URL = base;
+      return data.companies;
+    } catch (err: any) {
+      signal.throwIfAborted();
+      if (i === 2 || (err.status >= 400 && err.status < 500 && err.status !== 408)) throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+    await new Promise(resolve => window.setTimeout(resolve, 600 * (i + 1)));
+  }
+  throw new Error('Company lookup timed out');
+}
+
 // Token state in memory
 let inMemoryAccessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
