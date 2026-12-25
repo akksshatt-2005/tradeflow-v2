@@ -119,6 +119,7 @@ function updateServerState(updates: Partial<ServerState>) {
 }
 
 export function setAccessToken(token: string | null) {
+  if (inMemoryAccessToken !== token) reads.clear();
   inMemoryAccessToken = token;
 }
 
@@ -306,31 +307,43 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
 
   // Inject ONE stable Idempotency-Key per action and reuse across all retries (Rule F3)
   if (isMutation) {
+    reads.clear();
     if (!options.idempotencyKey) {
       options.idempotencyKey = (headers.get('Idempotency-Key') || headers.get('x-idempotency-key')) || generateIdempotencyKey();
     }
     headers.set('Idempotency-Key', options.idempotencyKey);
   }
 
-  const signal = options.signal ?? AbortSignal.timeout(90000);
+  const deadline = AbortSignal.timeout(90000);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const retryable = (method === 'GET' || method === 'HEAD') &&
+    !/\/health\/heartbeat(?:[/?]|$)/i.test(endpoint);
+  const waits = [1000, 2000, 4000];
   const startTime = Date.now();
-  const maxRetryMs = 90 * 1000; // 90 seconds (Rule F2)
-  let delay = 2000;
 
-  while (Date.now() - startTime < maxRetryMs) {
+  for (let attempt = 0; ; attempt++) {
+    let res: Response | undefined;
+    let data: unknown;
     try {
-      const res = await fetch(fullUrl, {
-        ...options,
-        signal,
-        headers
-      });
+      res = await fetch(fullUrl, { ...options, signal, headers });
+      const type = res.headers.get('content-type') || '';
+      if ([502, 503, 504].includes(res.status) || type.includes('text/html')) {
+        await res.body?.cancel();
+      } else {
+        data = type.includes('application/json') ? await res.json() : await res.text();
+      }
+    } catch (error) {
+      if (options.signal?.aborted) throw options.signal.reason;
+      if (!(error instanceof TypeError || error instanceof SyntaxError || signal.aborted)) throw error;
+    }
 
+    if (res && data !== undefined) {
       // If 401 Unauthorized: Attempt token refresh once (Rule C3)
       if (res.status === 401 && !options.isRetry && endpoint !== '/auth/refresh' && !endpoint.includes('/auth/login') && !endpoint.includes('/auth/signup')) {
         const newAccessToken = await refreshAccessToken();
         if (newAccessToken) {
           headers.set('Authorization', `Bearer ${newAccessToken}`);
-          return apiRequest<T>(endpoint, { ...options, isRetry: true, headers });
+          return apiRequest<T>(endpoint, { ...options, signal, isRetry: true, headers });
         } else {
           // Token refresh failed -> trigger logout
           setAccessToken(null);
@@ -340,61 +353,30 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
         }
       }
 
-      // If successful or application error (4xx, 500)
-      // Only 502, 503, 504 indicate Render gateway cold-start container boot
-      const isGatewayBooting = (res.status === 502 || res.status === 503 || res.status === 504);
-
-      if (!isGatewayBooting) {
-        if (serverState.isWakingUp || !serverState.isOnline) {
-          updateServerState({ isWakingUp: false, isOnline: true, elapsedSeconds: 0, error: null });
-        }
-
-        const contentType = res.headers.get('content-type') || '';
-        if (contentType.includes('text/html')) {
-          throw Object.assign(new Error('TradeFlow is temporarily unavailable. Please retry.'), { isAppError: true });
-        }
-        const data = contentType.includes('application/json') ? await res.json() : await res.text();
-
-        if (!res.ok) {
-          const errorMsg = extractErrorMessage(data, `HTTP Error ${res.status}`);
-          const err: any = new Error(errorMsg);
-          err.status = res.status;
-          err.isAppError = true;
-          throw err;
-        }
-
-        return data as T;
+      if (serverState.isWakingUp || !serverState.isOnline) {
+        updateServerState({ isWakingUp: false, isOnline: true, elapsedSeconds: 0, error: null });
       }
-
-      // If 502/503/504 Render gateway booting
-      console.warn(`[API Client] Server returned HTTP ${res.status}. Waiting for boot...`);
-    } catch (err: any) {
-      // If application error (e.g. 400 validation error, bad credentials, duplicate SKU): Immediately throw!
-      if (signal.aborted || err.name === 'TimeoutError') throw signal.reason ?? err;
-      if (err.isAppError || err.message?.includes('Session expired') || err.name === 'AbortError') {
+      if (!res.ok) {
+        const errorMsg = extractErrorMessage(data, `HTTP Error ${res.status}`);
+        const err: any = new Error(errorMsg);
+        err.status = res.status;
+        err.isAppError = true;
         throw err;
       }
 
-      // Real network cold start / disconnected error
-      const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
-      if (!serverState.isWakingUp) {
-        updateServerState({
-          isWakingUp: true,
-          isOnline: false,
-          elapsedSeconds: elapsedSec,
-          error: null
-        });
-      } else {
-        updateServerState({ elapsedSeconds: elapsedSec });
-      }
+      return data as T;
     }
 
-    // A lost response may already have rotated the token.
-    if (endpoint === '/auth/refresh') throw new Error('Unable to restore session.');
-    const remaining = maxRetryMs - (Date.now() - startTime);
-    if (remaining <= 0) break;
-
-    const wait = Math.min(delay, remaining);
+    const elapsedSeconds = Math.floor((Date.now() - startTime) / 1000);
+    if (!retryable || attempt >= waits.length || signal.aborted) {
+      const message = isMutation && !/^\/(api\/)?auth\//.test(endpoint)
+        ? 'The server did not confirm this action. Check the original transaction before resubmitting.'
+        : 'TradeFlow is temporarily unavailable. Please try again shortly.';
+      updateServerState({ isWakingUp: false, isOnline: false, elapsedSeconds, error: message });
+      throw Object.assign(new Error(message), { status: res?.status, isAppError: true });
+    }
+    updateServerState({ isWakingUp: true, isOnline: false, elapsedSeconds, error: null });
+    const wait = waits[attempt];
     await new Promise<void>((resolve, reject) => {
       signal.throwIfAborted();
       const timer = setTimeout(() => {
@@ -407,22 +389,27 @@ export async function apiRequest<T = any>(endpoint: string, options: RequestOpti
       }
       signal.addEventListener('abort', cancel, { once: true });
     });
-    delay = Math.min(delay * 1.5, 6000);
   }
+}
 
-  // 90s timeout (Rule F2)
-  updateServerState({
-    isWakingUp: false,
-    isOnline: false,
-    elapsedSeconds: 90,
-    error: 'Server wake-up timed out after 90 seconds. Please click Retry.'
+// Share only identical, uncancelled dashboard reads within one session and company.
+const reads = new Map<string, Promise<unknown>>();
+function get<T = any>(url: string, opts: RequestOptions = {}): Promise<T> {
+  const request = () => apiRequest<T>(url, { ...opts, method: 'GET' });
+  if (!['/api/inventory/summary', '/api/licenses/current', '/companies/mine'].includes(url)
+      || Object.keys(opts).some(key => key !== 'companyId')) return request();
+  const key = JSON.stringify([API_BASE_URL, url, opts.companyId]);
+  const existing = reads.get(key);
+  if (existing) return existing as Promise<T>;
+  const pending = request().finally(() => {
+    if (reads.get(key) === pending) reads.delete(key);
   });
-
-  throw new Error('The server is taking longer than expected to wake up. Please click Retry.');
+  reads.set(key, pending);
+  return pending;
 }
 
 export const api = {
-  get: <T = any>(url: string, opts: RequestOptions = {}) => apiRequest<T>(url, { ...opts, method: 'GET' }),
+  get,
   post: <T = any>(url: string, body: any, opts: RequestOptions = {}) => apiRequest<T>(url, { ...opts, method: 'POST', body: JSON.stringify(body) }),
   put: <T = any>(url: string, body: any, opts: RequestOptions = {}) => apiRequest<T>(url, { ...opts, method: 'PUT', body: JSON.stringify(body) }),
   patch: <T = any>(url: string, body: any, opts: RequestOptions = {}) => apiRequest<T>(url, { ...opts, method: 'PATCH', body: JSON.stringify(body) }),

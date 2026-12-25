@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Response } from 'express';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.js';
 import { idempotencyMiddleware } from '../middleware/idempotency.js';
@@ -40,7 +41,7 @@ router.get('/mine', requireAuth, async (req: AuthenticatedRequest, res: Response
 
     res.status(200).json({ companies });
   } catch (error: any) {
-    console.error('Error fetching user companies:', error);
+    failure('Error fetching user companies:', error);
     res.status(500).json({ error: 'Failed to fetch companies' });
   }
 });
@@ -173,7 +174,7 @@ router.post('/', requireAuth, idempotencyMiddleware, async (req: AuthenticatedRe
       message: 'Company created successfully'
     });
   } catch (error: any) {
-    console.error('Error creating company:', error);
+    failure('Error creating company:', error);
     res.status(500).json({ error: 'Failed to create company' });
   }
 });
@@ -246,7 +247,7 @@ router.put('/:id', requireAuth, async (req: AuthenticatedRequest, res: Response)
       message: 'Company updated successfully'
     });
   } catch (error: any) {
-    console.error('Error updating company:', error);
+    failure('Error updating company:', error);
     res.status(500).json({ error: 'Failed to update company' });
   }
 });
@@ -304,8 +305,8 @@ router.delete('/:id', requireAuth, async (req: AuthenticatedRequest, res: Respon
       deletedCompanyId: companyId
     });
   } catch (error: any) {
-    console.error('Error deleting company:', error);
-    res.status(500).json({ error: 'Failed to delete company: ' + (error.message || 'Server error') });
+    failure('Error deleting company:', error);
+    res.status(500).json({ error: 'Failed to delete company' });
   }
 });
 
@@ -367,8 +368,8 @@ router.post('/:id/clear-data', requireAuth, async (req: AuthenticatedRequest, re
       message: 'All purchases, sales, inventory batches, medicine catalog items, and ledger transactions cleared successfully. Company is completely fresh for testing!'
     });
   } catch (error: any) {
-    console.error('Error clearing company data:', error);
-    res.status(500).json({ error: error.message || 'Failed to clear company data' });
+    failure('Error clearing company data:', error);
+    res.status(500).json({ error: 'Failed to clear company data' });
   }
 });
 

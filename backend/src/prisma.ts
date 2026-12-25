@@ -1,3 +1,4 @@
+import { runtimeUrl } from './config/runtime.js';
 import { PrismaClient } from '@prisma/client';
 
 declare global {
@@ -6,7 +7,8 @@ declare global {
 }
 
 export const prisma = global.prismaGlobal || new PrismaClient({
-  log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error']
+  ...(process.env.DATABASE_URL ? { datasourceUrl: runtimeUrl(process.env.DATABASE_URL) } : {}),
+  log: []
 });
 
 if (process.env.NODE_ENV !== 'production') {

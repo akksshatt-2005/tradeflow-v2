@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import type { Response } from 'express';
 import { Prisma } from '@prisma/client';
 import type { CompanyScopedRequest } from '../middleware/company.js';
@@ -162,7 +163,7 @@ export async function salesReport(req: CompanyScopedRequest, res: Response) {
       },
     });
   } catch (error) {
-    console.error('Sales report failed:', error);
+    failure('Sales report failed:', error);
     res.status(500).json({ error: 'Unable to load the full sales report. Please retry.' });
   }
 }

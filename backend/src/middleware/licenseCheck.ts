@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Response, NextFunction } from 'express';
 import { CompanyScopedRequest } from './company.js';
 import prisma from '../prisma.js';
@@ -105,7 +106,7 @@ export async function requireActiveLicense(
 
     next();
   } catch (err: any) {
-    console.error('License check error:', err);
+    failure('License check error:', err);
     // Don't crash the entire request pipeline if db had a transient blip, proceed
     next();
   }

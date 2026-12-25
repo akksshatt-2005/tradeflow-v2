@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -132,8 +133,8 @@ router.get('/manufacturers', async (req: CompanyScopedRequest, res: Response) =>
       suppliers
     });
   } catch (error: any) {
-    console.error('Error loading manufacturers and suppliers:', error);
-    res.status(500).json({ error: error.message || 'Failed to load manufacturers' });
+    failure('Error loading manufacturers and suppliers:', error);
+    res.status(500).json({ error: 'Failed to load manufacturers' });
   }
 });
 
@@ -327,8 +328,8 @@ router.get('/manufacturer-stock', async (req: CompanyScopedRequest, res: Respons
       manufacturers: manufacturerReports
     });
   } catch (error: any) {
-    console.error('Error calculating manufacturer stock:', error);
-    res.status(500).json({ error: error.message || 'Failed to calculate manufacturer stock' });
+    failure('Error calculating manufacturer stock:', error);
+    res.status(500).json({ error: 'Failed to calculate manufacturer stock' });
   }
 });
 
@@ -695,8 +696,8 @@ router.get('/calculate', async (req: CompanyScopedRequest, res: Response) => {
       items: resultItems
     });
   } catch (error: any) {
-    console.error('Error calculating supplier settlement:', error);
-    res.status(500).json({ error: error.message || 'Failed to calculate supplier settlement' });
+    failure('Error calculating supplier settlement:', error);
+    res.status(500).json({ error: 'Failed to calculate supplier settlement' });
   }
 });
 
@@ -776,8 +777,8 @@ router.post('/record', idempotencyMiddleware, async (req: CompanyScopedRequest, 
       settlement: savedSettlement
     });
   } catch (error: any) {
-    console.error('Error recording settlement:', error);
-    res.status(500).json({ error: error.message || 'Failed to record settlement' });
+    failure('Error recording settlement:', error);
+    res.status(500).json({ error: 'Failed to record settlement' });
   }
 });
 
@@ -816,8 +817,8 @@ router.get('/history', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ settlements });
   } catch (error: any) {
-    console.error('Error loading settlement history:', error);
-    res.status(500).json({ error: error.message || 'Failed to load settlement history' });
+    failure('Error loading settlement history:', error);
+    res.status(500).json({ error: 'Failed to load settlement history' });
   }
 });
 
@@ -849,8 +850,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ settlement });
   } catch (error: any) {
-    console.error('Error fetching settlement:', error);
-    res.status(500).json({ error: error.message || 'Failed to load settlement' });
+    failure('Error fetching settlement:', error);
+    res.status(500).json({ error: 'Failed to load settlement' });
   }
 });
 
@@ -890,8 +891,8 @@ router.delete('/:id', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ message: `Settlement #${settlement.settlementNumber} deleted` });
   } catch (error: any) {
-    console.error('Error deleting settlement:', error);
-    res.status(500).json({ error: error.message || 'Failed to delete settlement' });
+    failure('Error deleting settlement:', error);
+    res.status(500).json({ error: 'Failed to delete settlement' });
   }
 });
 

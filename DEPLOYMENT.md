@@ -1,6 +1,6 @@
 # Trade Flow v2 — Deployment & Operations Guide (Phase 0: Foundation)
 
-This document provides step-by-step instructions for deploying and running **Trade Flow v2** on **Render**, **Neon (PostgreSQL)**, and **Vercel** with zero-downtime, database-backed authentication, Prisma migrations, and free-tier optimization.
+This document provides step-by-step instructions for deploying and running **Trade Flow v2** on **Render**, **Neon (PostgreSQL)**, and **Vercel** with database-backed authentication, Prisma migrations, and free-tier optimization.
 
 ---
 
@@ -8,9 +8,9 @@ This document provides step-by-step instructions for deploying and running **Tra
 
 | Service | Tier | Region (Rule A2 & F7) | Purpose | Operational Rule |
 | :--- | :--- | :--- | :--- | :--- |
-| **Render** | Free (Dev/Test) / Starter (Prod) | **Singapore** (`singapore`) | Node.js Express + TypeScript API | Free sleeps after 15m idle; pre-warmed on load + cron-job during shop hours |
+| **Render** | Free (Dev/Test) / Starter (Prod) | **Singapore** (`singapore`) | Node.js Express + TypeScript API | Free sleeps after 15m idle; allow normal sleep and handle cold starts |
 | **Neon** | Project plan | Near Render | PostgreSQL | Pooled runtime and direct migrations |
-| **Vercel** | Hobby (Dev/Test) / Pro (Prod) | Global Edge | React + Vite + TypeScript Frontend | Pure static build; direct single-hop `VITE_API_URL` |
+| **Vercel** | Hobby (Dev/Test) / Pro (Prod) | Global Edge | React + Vite + TypeScript Frontend | Static assets and /trade-api gateway |
 
 ---
 
@@ -28,11 +28,11 @@ This document provides step-by-step instructions for deploying and running **Tra
 2. Click **New +** -> **Web Service**.
 3. Select your repository (`medicine data base sooftware` / `tradeflow-v2`).
 4. Configure service parameters:
-   - **Name:** `tradeflow-api`
+   - **Name:** `tradeflow-v2-1`
    - **Region:** `Singapore` (Rule A2 & F7)
    - **Root Directory:** `backend`
    - **Runtime:** `Node`
-   - **Build Command:** `npm install && npx prisma generate && npx prisma migrate deploy && npm run build` (Rule D1)
+   - **Build Command:** `npm install && npm run build`
    - **Start Command:** `npm start`
    - **Instance Type:** `Free` (or `Starter` for production)
 5. Click **Advanced** -> **Add Environment Variable**:
@@ -43,12 +43,12 @@ This document provides step-by-step instructions for deploying and running **Tra
 | `DIRECT_URL` | Neon direct URL | Direct Postgres connection for Prisma migrations (Rule A3 & D1) |
 | `JWT_SECRET` | `[A_STRONG_RANDOM_SECRET_KEY]` | Secret key for 15-minute access JWT verification (Rule B2) |
 | `HEARTBEAT_KEY` | `[A_SECRET_HEARTBEAT_KEY]` | Key to authorize database heartbeats (Rule F4) |
-| `ALLOWED_ORIGINS` | `https://tradeflow.vercel.app,http://localhost:3000` | Exact origins allowed by CORS (Rule B7) |
+| `ALLOWED_ORIGINS` | `https://tradeflow-v2-frontend.vercel.app,http://localhost:3000` | Allowed origins plus existing preview and local exceptions |
 | `NODE_ENV` | `production` | Production environment |
 | `PORT` | `10000` | Render listening port |
 
 6. Click **Deploy Web Service**.
-7. Copy your backend service URL (e.g., `https://tradeflow-api.onrender.com`).
+7. Copy your backend service URL (e.g., `https://tradeflow-v2-1.onrender.com`).
 
 ---
 
@@ -65,37 +65,16 @@ This document provides step-by-step instructions for deploying and running **Tra
 
 | Variable Name | Value | Description |
 | :--- | :--- | :--- |
-| `VITE_API_URL` | `https://tradeflow-api.onrender.com` | Direct backend API URL (Rule A4 - Build fails if missing) |
+| `VITE_API_URL` | `https://tradeflow-v2-1.onrender.com` | Production gateway origin. Required when STRICT_BUILD_CHECK is true |
 
 5. Click **Deploy**.
-6. Note your frontend URL (e.g. `https://tradeflow.vercel.app`) and add it to `ALLOWED_ORIGINS` in Render!
+6. Note your frontend URL (e.g. `https://tradeflow-v2-frontend.vercel.app`) and add it to `ALLOWED_ORIGINS` in Render!
 
 ---
 
-## 4. cron-job.org Setup for Free Plans (Rule F5)
+## 4. Availability
 
-To conserve the shared 750 free Render hours while eliminating cold starts during shop hours:
-
-### Job 1: Pre-Warm & Keep-Alive (Shop Hours: 9:00 to 21:00 IST)
-1. Go to **[cron-job.org](https://cron-job.org)** and click **Create Cronjob**.
-2. **Title:** `TradeFlow Render Shop Hours Keep-Alive`
-3. **URL:** `https://tradeflow-api.onrender.com/health`
-4. **Schedule:** Cron expression `*/10 3-15 * * *` *(Every 10 min between 03:30 UTC and 15:30 UTC = 09:00 to 21:00 IST)*.
-5. **Request Method:** `GET`
-6. Click **Create**.
-
-### Job 2: Optional database Heartbeat (Rule F4 & F5)
-1. Click **Create Cronjob**.
-2. **Title:** `TradeFlow Neon Heartbeat`
-3. **URL:** `https://tradeflow-api.onrender.com/health/heartbeat`
-4. **Schedule:** `Every day at 10:00 AM IST` (Expression: `30 4 * * *`).
-5. **Request Method:** `GET`
-6. Click **Headers** -> **Add Header**:
-   - **Header Name:** `x-heartbeat-key`
-   - **Header Value:** `[YOUR_HEARTBEAT_KEY]`
-7. Click **Create**.
-
----
+Use the [monitoring guide](UPTIME_MONITORING_SETUP.md). The proposed Render health path is `/health`. Never schedule a database heartbeat. Verify backup recovery, review the diff and record rollback targets before changing a live service.
 
 ## 5. Laptop Database Backups & CLI Utilities (Rule B6 & F6)
 
@@ -129,31 +108,6 @@ npm run user:revoke-sessions -- <username>
 
 ---
 
-## 6. Verification on Live URLs (Phase 0 Definition of Done)
+## 6. Verification
 
-Once deployed, verify the live installation:
-1. **Sign Up & Login:** Sign up as a new user, log out, log in, refresh the page -> user remains logged in.
-2. **Multi-Company:** Create two companies and switch between them -> switcher shows active company across refreshes.
-3. **Isolation:** Log in as a second user -> verify they cannot see the first user's companies.
-4. **Rate Limit:** Enter wrong password 5 times -> locked message appears with minutes remaining.
-5. **Cold-start test:** Leave site idle for 20+ minutes, reload -> server wake-up banner appears with progress bar and request succeeds without error.
-6. **Health Check:** `GET /health` version matches the latest commit on GitHub.
-
----
-
-## 7. Upgrade Checklist (Going Live / Commercial Use) (Rule F9)
-
-When transitioning to commercial production:
-
-### Step 1: Render Starter ($7/month)
-- Upgrade Render instance from `Free` to `Starter`.
-- **Action:** Delete Job 1 in cron-job.org (pings are no longer needed).
-
-### Step 2. Neon recovery settings
-Check the project restore window, storage and compute limits. Rehearse recovery on a separate branch.
-
-### Step 3: Vercel Pro ($20/month) or Cloudflare Pages (Free)
-- Upgrade Vercel to Pro or deploy static `dist` to Cloudflare Pages.
-
-### 📝 Code Changes Required
-**Zero code changes.** Only delete the pings on cron-job.org.
+Check HTTP 200 on /health and /ready, then verify login and scoped reads. Roll back to the last known healthy deployment on regression. Use isolated fixtures for signup, lockout, tenant, backup and write tests. Never run the restore or verification suite against production.

@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Response } from 'express';
 import { requireAuth, AuthenticatedRequest } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -120,7 +121,6 @@ router.post('/lookup', async (req: AuthenticatedRequest, res: Response) => {
           ? 'https://test-api.sandbox.co.in'
           : 'https://api.sandbox.co.in';
 
-        console.log(`[GST Lookup] Authenticating with Sandbox at ${baseUrl}...`);
 
         const authController = new AbortController();
         const authTimer = setTimeout(() => authController.abort(), 6000);
@@ -143,7 +143,6 @@ router.post('/lookup', async (req: AuthenticatedRequest, res: Response) => {
           const token = authData.access_token || authData.data?.access_token || authData.token;
 
           if (token) {
-            console.log(`[GST Lookup] Token acquired. Querying live GSTIN data for ${cleanGstin}...`);
 
             // Try Primary Endpoint: Public GSTIN Search (POST)
             const searchController = new AbortController();
@@ -169,7 +168,7 @@ router.post('/lookup', async (req: AuthenticatedRequest, res: Response) => {
               const resJson = await searchRes.json() as any;
               gstPayload = resJson.data?.data || resJson.data || resJson;
             } else {
-              console.warn(`[GST Lookup] Primary search endpoint returned ${searchRes.status}. Trying fallback GET endpoint...`);
+              failure(`[GST Lookup] Primary search endpoint returned ${searchRes.status}. Trying fallback GET endpoint...`);
               // Try Fallback GET Endpoint
               const fallbackController = new AbortController();
               const fallbackTimer = setTimeout(() => fallbackController.abort(), 7000);
@@ -229,14 +228,12 @@ router.post('/lookup', async (req: AuthenticatedRequest, res: Response) => {
             }
           }
         } else {
-          const errText = await authRes.text();
-          console.warn(`[GST Lookup] Sandbox Authentication failed (${authRes.status}):`, errText);
+          await authRes.body?.cancel();
+          failure(`[GST Lookup] Sandbox Authentication failed (${authRes.status})`);
         }
       } catch (gspErr) {
-        console.warn('[GST Lookup] Live GSP query encountered exception, falling back to smart offline decoder:', gspErr);
+        failure('[GST Lookup] Live GSP query encountered exception, falling back to smart offline decoder:', gspErr);
       }
-    } else {
-      console.log('[GST Lookup] No SANDBOX_API_KEY set. Using offline smart decoder.');
     }
 
     // 3. Smart Offline Decoder (Guaranteed response with State & PAN)
@@ -258,8 +255,8 @@ router.post('/lookup', async (req: AuthenticatedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('GST Lookup Route Error:', error);
-    res.status(500).json({ error: error.message || 'Failed to process GSTIN lookup' });
+    failure('GST Lookup Route Error:', error);
+    res.status(500).json({ error: 'Failed to process GSTIN lookup' });
   }
 });
 
@@ -457,7 +454,7 @@ router.get('/gstr3b', requireCompany, async (req: CompanyScopedRequest, res: Res
       }
     });
   } catch (error: any) {
-    console.error('GSTR-3B calculation error:', error);
+    failure('GSTR-3B calculation error:', error);
     res.status(500).json({ error: 'Failed to calculate GSTR-3B summary' });
   }
 });
@@ -582,7 +579,7 @@ router.get('/gstr1', requireCompany, async (req: CompanyScopedRequest, res: Resp
       }
     });
   } catch (error: any) {
-    console.error('GSTR-1 calculation error:', error);
+    failure('GSTR-1 calculation error:', error);
     res.status(500).json({ error: 'Failed to calculate GSTR-1 report' });
   }
 });
@@ -663,7 +660,7 @@ router.get('/gstr2', requireCompany, async (req: CompanyScopedRequest, res: Resp
       purchases: formattedPurchases
     });
   } catch (error: any) {
-    console.error('GSTR-2 error:', error);
+    failure('GSTR-2 error:', error);
     res.status(500).json({ error: 'Failed to fetch GSTR-2 purchase report' });
   }
 });
@@ -711,7 +708,7 @@ router.get('/gstr4', requireCompany, async (req: CompanyScopedRequest, res: Resp
       }
     });
   } catch (error: any) {
-    console.error('GSTR-4 calculation error:', error);
+    failure('GSTR-4 calculation error:', error);
     res.status(500).json({ error: 'Failed to calculate GSTR-4' });
   }
 });
@@ -865,7 +862,7 @@ router.get('/hsn-summary', requireCompany, async (req: CompanyScopedRequest, res
       hsnSummary: hsnList
     });
   } catch (error: any) {
-    console.error('HSN summary calculation error:', error);
+    failure('HSN summary calculation error:', error);
     res.status(500).json({ error: 'Failed to calculate HSN summary' });
   }
 });
@@ -988,7 +985,7 @@ router.get('/datewise-register', requireCompany, async (req: CompanyScopedReques
       dailyRecords: sortedDates
     });
   } catch (error: any) {
-    console.error('Datewise register error:', error);
+    failure('Datewise register error:', error);
     res.status(500).json({ error: 'Failed to calculate datewise register' });
   }
 });
@@ -1070,7 +1067,7 @@ router.get('/partywise-sales', requireCompany, async (req: CompanyScopedRequest,
       parties: partyList
     });
   } catch (error: any) {
-    console.error('Partywise sales error:', error);
+    failure('Partywise sales error:', error);
     res.status(500).json({ error: 'Failed to calculate partywise sales' });
   }
 });
@@ -1183,10 +1180,9 @@ router.get('/export-excel', requireCompany, async (req: CompanyScopedRequest, re
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.send(buf);
   } catch (error: any) {
-    console.error('Excel export error:', error);
+    failure('Excel export error:', error);
     res.status(500).json({ error: 'Failed to generate Excel export' });
   }
 });
-
 
 export default router;

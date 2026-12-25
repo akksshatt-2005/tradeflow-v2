@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { returnRows, formatReturns } from '../utils/patientReturns.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
@@ -69,7 +70,7 @@ router.get('/summary', async (req: CompanyScopedRequest, res: Response) => {
       timestamp: new Date().toISOString()
     });
   } catch (error: any) {
-    console.error('Error fetching inventory summary:', error);
+    failure('Error fetching inventory summary:', error);
     res.status(500).json({ error: 'Failed to fetch inventory summary' });
   }
 });
@@ -127,7 +128,7 @@ router.get('/expiring', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ expiringBatches: formatted });
   } catch (error: any) {
-    console.error('Error fetching expiring inventory:', error);
+    failure('Error fetching expiring inventory:', error);
     res.status(500).json({ error: 'Failed to fetch expiring inventory' });
   }
 });
@@ -182,7 +183,7 @@ router.get('/batches', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ batches: formatted });
   } catch (error: any) {
-    console.error('Error fetching inventory batches:', error);
+    failure('Error fetching inventory batches:', error);
     res.status(500).json({ error: 'Failed to fetch inventory batches' });
   }
 });
@@ -223,7 +224,7 @@ router.get('/ledger', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ ledger: formatted });
   } catch (error: any) {
-    console.error('Error fetching stock ledger:', error);
+    failure('Error fetching stock ledger:', error);
     res.status(500).json({ error: 'Failed to fetch stock ledger' });
   }
 });
@@ -265,7 +266,7 @@ router.get('/patient-returns', async (req: CompanyScopedRequest, res: Response) 
       }
     });
   } catch (error: any) {
-    console.error('Error fetching patient returns:', error);
+    failure('Error fetching patient returns:', error);
     res.status(500).json({ error: 'Failed to fetch patient returns log' });
   }
 });
@@ -348,8 +349,8 @@ router.delete('/patient-returns/:voucherNumber', async (req: CompanyScopedReques
       reversedItems: result.reversedItems
     });
   } catch (error: any) {
-    console.error(`Error deleting patient return voucher ${voucherNumber}:`, error);
-    res.status(500).json({ error: error.message || 'Failed to delete patient return voucher' });
+    failure('Error deleting patient return voucher:', error);
+    res.status(500).json({ error: 'Failed to delete patient return voucher' });
   }
 });
 
@@ -620,8 +621,8 @@ router.put('/patient-returns/:voucherNumber', async (req: CompanyScopedRequest, 
       }))
     });
   } catch (error: any) {
-    console.error(`Error updating patient return voucher ${voucherNumber}:`, error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to update patient return voucher' });
+    failure('Error updating patient return voucher:', error);
+    res.status(error.statusCode || 500).json({ error: (error.statusCode < 500 && error.message) || 'Failed to update patient return voucher' });
   }
 });
 
@@ -750,8 +751,8 @@ router.post('/quick-return', async (req: CompanyScopedRequest, res: Response) =>
       }))
     });
   } catch (error: any) {
-    console.error('Multi-item medicine return error:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to process patient medicine return' });
+    failure('Multi-item medicine return error:', error);
+    res.status(error.statusCode || 500).json({ error: (error.statusCode < 500 && error.message) || 'Failed to process patient medicine return' });
   }
 });
 

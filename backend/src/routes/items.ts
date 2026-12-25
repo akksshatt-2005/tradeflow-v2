@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -51,7 +52,7 @@ router.get('/catalog', async (req: CompanyScopedRequest, res: Response) => {
     res.setHeader('Cache-Control', 'private, no-store');
     res.json(result);
   } catch (error) {
-    console.error('Catalog query failed:', error);
+    failure('Catalog query failed:', error);
     res.status(500).json({ error: 'Failed to load the medicine catalog' });
   }
 });
@@ -154,7 +155,7 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error fetching items:', error);
+    failure('Error fetching items:', error);
     res.status(500).json({ error: 'Failed to fetch items' });
   }
 });
@@ -281,8 +282,8 @@ router.post('/', idempotencyMiddleware, async (req: CompanyScopedRequest, res: R
       message: 'Item created successfully'
     });
   } catch (error: any) {
-    console.error('Error creating item:', error);
-    res.status(500).json({ error: error.message || 'Failed to create item' });
+    failure('Error creating item:', error);
+    res.status(500).json({ error: 'Failed to create item' });
   }
 });
 
@@ -383,8 +384,8 @@ router.post('/bulk-import', async (req: CompanyScopedRequest, res: Response) => 
       message: `Successfully imported ${createdItems.length} medicines into catalog!`
     });
   } catch (error: any) {
-    console.error('Error bulk importing items:', error);
-    res.status(500).json({ error: error.message || 'Failed to bulk import items' });
+    failure('Error bulk importing items:', error);
+    res.status(500).json({ error: 'Failed to bulk import items' });
   }
 });
 
@@ -444,7 +445,7 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error fetching item details:', error);
+    failure('Error fetching item details:', error);
     res.status(500).json({ error: 'Failed to fetch item details' });
   }
 });
@@ -651,7 +652,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       message: 'Item updated successfully'
     });
   } catch (error: any) {
-    console.error('Error updating item:', error);
+    failure('Error updating item:', error);
     res.status(500).json({ error: 'Failed to update item' });
   }
 });
@@ -773,7 +774,7 @@ router.post('/:itemId/batches', idempotencyMiddleware, async (req: CompanyScoped
       message: 'Batch added successfully'
     });
   } catch (error: any) {
-    console.error('Error adding batch:', error);
+    failure('Error adding batch:', error);
     res.status(500).json({ error: 'Failed to add batch' });
   }
 });
@@ -813,8 +814,8 @@ router.delete('/:id', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ message: `Medicine "${item.name}" deleted successfully` });
   } catch (error: any) {
-    console.error('Error deleting item:', error);
-    res.status(500).json({ error: error.message || 'Failed to delete medicine' });
+    failure('Error deleting item:', error);
+    res.status(500).json({ error: 'Failed to delete medicine' });
   }
 });
 
@@ -919,8 +920,8 @@ router.put('/:itemId/batches/:batchId', idempotencyMiddleware, async (req: Compa
       message: 'Batch updated successfully'
     });
   } catch (error: any) {
-    console.error('Error updating batch:', error);
-    res.status(500).json({ error: error.message || 'Failed to update batch' });
+    failure('Error updating batch:', error);
+    res.status(500).json({ error: 'Failed to update batch' });
   }
 });
 
@@ -965,8 +966,8 @@ router.delete('/:itemId/batches/:batchId', async (req: CompanyScopedRequest, res
 
     res.status(200).json({ message: `Batch "${existingBatch.batchNumber}" deleted successfully` });
   } catch (error: any) {
-    console.error('Error deleting batch:', error);
-    res.status(500).json({ error: error.message || 'Failed to delete batch' });
+    failure('Error deleting batch:', error);
+    res.status(500).json({ error: 'Failed to delete batch' });
   }
 });
 
