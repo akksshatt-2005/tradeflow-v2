@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import type { CompanyScopedRequest } from './company.js';
 import { Response, NextFunction } from 'express';
 import crypto from 'crypto';
@@ -61,13 +62,13 @@ export async function idempotencyMiddleware(req: CompanyScopedRequest, res: Resp
         ? keys.updateMany({ where, data: { statusCode, responseBody: body } })
         : keys.deleteMany({ where });
       // If persistence fails after a commit, leave the reservation in place.
-      void persist.catch(err => console.error('Retry key finalization failed', err))
+      void persist.catch(err => failure('Retry key finalization failed', err))
         .then(() => send(body)).catch(next);
       return res;
     };
     next();
   } catch (err) {
-    console.error('Retry key reservation failed', err);
+    failure('Retry key reservation failed', err);
     res.status(503).json({ error: 'Cannot safely process this request. Please retry.' });
   }
 }

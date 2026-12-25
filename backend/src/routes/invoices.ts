@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { salesReport } from './salesReport.js';
 import { deductSaleStock, SaleBatchConflict } from '../utils/saleStock.js';
 import { Router, Response } from 'express';
@@ -72,7 +73,7 @@ router.get('/next-number', async (req: CompanyScopedRequest, res: Response) => {
     const result = await getNextAvailableInvoiceNumber(companyId);
     res.status(200).json(result);
   } catch (error: any) {
-    console.error('Error generating next invoice number:', error);
+    failure('Error generating next invoice number:', error);
     res.status(500).json({ error: 'Failed to generate invoice number' });
   }
 });
@@ -140,7 +141,7 @@ router.get('/fefo-suggestions', async (req: CompanyScopedRequest, res: Response)
       fullyAllocated: remainingToAllocate === 0
     });
   } catch (error: any) {
-    console.error('Error fetching FEFO suggestions:', error);
+    failure('Error fetching FEFO suggestions:', error);
     res.status(500).json({ error: 'Failed to fetch batch suggestions' });
   }
 });
@@ -300,8 +301,8 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error listing invoices:', error);
-    res.status(500).json({ error: error.message || 'Failed to list invoices' });
+    failure('Error listing invoices:', error);
+    res.status(500).json({ error: 'Failed to list invoices' });
   }
 });
 
@@ -434,8 +435,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error fetching invoice details:', error);
-    res.status(500).json({ error: error.message || 'Failed to fetch invoice details' });
+    failure('Error fetching invoice details:', error);
+    res.status(500).json({ error: 'Failed to fetch invoice details' });
   }
 });
 
@@ -850,8 +851,8 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       res.status(409).json({ error: error.message });
       return;
     }
-    console.error('Error creating sales invoice:', error);
-    res.status(500).json({ error: error.message || 'Failed to create sales invoice' });
+    failure('Error creating sales invoice:', error);
+    res.status(500).json({ error: 'Failed to create sales invoice' });
   }
 });
 
@@ -1300,8 +1301,8 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       res.status(409).json({ error: error.message });
       return;
     }
-    console.error('Error updating sales invoice:', error);
-    res.status(500).json({ error: error.message || 'Failed to update sales invoice' });
+    failure('Error updating sales invoice:', error);
+    res.status(500).json({ error: 'Failed to update sales invoice' });
   }
 });
 
@@ -1401,8 +1402,8 @@ router.post('/:id/payment', idempotencyMiddleware, async (req: CompanyScopedRequ
       message: `Customer payment of ₹${actualPayment.toFixed(2)} recorded successfully on ${effectivePaymentDate.toLocaleDateString('en-IN')}`
     });
   } catch (error: any) {
-    console.error('Error recording invoice payment:', error);
-    res.status(500).json({ error: error.message || 'Failed to record customer payment' });
+    failure('Error recording invoice payment:', error);
+    res.status(500).json({ error: 'Failed to record customer payment' });
   }
 });
 
@@ -1505,8 +1506,8 @@ router.delete('/:id', async (req: CompanyScopedRequest, res: Response) => {
       status: 'CANCELLED'
     });
   } catch (error: any) {
-    console.error('Error cancelling invoice:', error);
-    res.status(500).json({ error: error.message || 'Failed to cancel invoice' });
+    failure('Error cancelling invoice:', error);
+    res.status(500).json({ error: 'Failed to cancel invoice' });
   }
 });
 
@@ -1593,8 +1594,8 @@ router.post('/:id/cancel', async (req: CompanyScopedRequest, res: Response) => {
       status: 'CANCELLED'
     });
   } catch (error: any) {
-    console.error('Error cancelling invoice:', error);
-    res.status(500).json({ error: error.message || 'Failed to cancel invoice' });
+    failure('Error cancelling invoice:', error);
+    res.status(500).json({ error: 'Failed to cancel invoice' });
   }
 });
 
@@ -1658,8 +1659,8 @@ router.delete('/payments/:paymentId', async (req: CompanyScopedRequest, res: Res
       message: `Payment voucher #${payment.voucherNo} voided successfully`
     });
   } catch (error: any) {
-    console.error('Error voiding customer payment:', error);
-    res.status(500).json({ error: error.message || 'Failed to void payment voucher' });
+    failure('Error voiding customer payment:', error);
+    res.status(500).json({ error: 'Failed to void payment voucher' });
   }
 });
 

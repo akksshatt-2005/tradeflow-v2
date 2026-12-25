@@ -22,7 +22,11 @@ test('read-only period reports on disposable PostgreSQL', async (t) => {
     .listen(0, '127.0.0.1');
   t.after(async () => {
     server.close();
-    await prisma.company.deleteMany({ where: { id: { in: [companyId, other] } } });
+    // Only the loopback fixture teardown may cascade into the append-only ledger.
+    await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT set_config('app.allow_ledger_cleanup', 'on', true)`;
+      await tx.company.deleteMany({ where: { id: { in: [companyId, other] } } });
+    });
     await prisma.user.deleteMany({ where: { id: userId } });
     await prisma.$disconnect();
   });

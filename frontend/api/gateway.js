@@ -30,7 +30,7 @@ export default async function gateway(req, res) {
       return res.status(503).json({error: 'TradeFlow is temporarily unavailable.'});
     }
     const data = Buffer.from(await upstream.arrayBuffer());
-    for (const key of ['content-type', 'content-disposition', 'retry-after']) {
+    for (const key of ['content-type', 'content-disposition', 'retry-after', 'x-request-id', 'x-idempotent-replay']) {
       const value = upstream.headers.get(key);
       if (value) res.setHeader(key, value);
     }

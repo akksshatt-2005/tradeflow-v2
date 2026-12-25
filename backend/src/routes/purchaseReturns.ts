@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -130,7 +131,7 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
       }))
     });
   } catch (error: any) {
-    console.error('Failed to list purchase returns:', error);
+    failure('Failed to list purchase returns:', error);
     res.status(500).json({ error: 'Failed to retrieve purchase returns' });
   }
 });
@@ -207,7 +208,7 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Failed to get purchase return details:', error);
+    failure('Failed to get purchase return details:', error);
     res.status(500).json({ error: 'Failed to retrieve purchase return details' });
   }
 });
@@ -452,8 +453,8 @@ router.post('/', idempotencyMiddleware, async (req: CompanyScopedRequest, res: R
     });
 
   } catch (error: any) {
-    console.error('Error creating purchase return:', error);
-    res.status(500).json({ error: error.message || 'Failed to process supplier return' });
+    failure('Error creating purchase return:', error);
+    res.status(500).json({ error: 'Failed to process supplier return' });
   }
 });
 
@@ -701,8 +702,8 @@ router.put('/:id', async (req: CompanyScopedRequest, res: Response) => {
     });
 
   } catch (error: any) {
-    console.error('Error updating purchase return:', error);
-    res.status(500).json({ error: error.message || 'Failed to update purchase return' });
+    failure('Error updating purchase return:', error);
+    res.status(500).json({ error: 'Failed to update purchase return' });
   }
 });
 
@@ -777,8 +778,8 @@ router.delete('/:id', async (req: CompanyScopedRequest, res: Response) => {
       message: `Credit Note #${existing.returnNumber} has been deleted and stock has been restored.`
     });
   } catch (error: any) {
-    console.error('Error deleting purchase return:', error);
-    res.status(500).json({ error: error.message || 'Failed to delete purchase return' });
+    failure('Error deleting purchase return:', error);
+    res.status(500).json({ error: 'Failed to delete purchase return' });
   }
 });
 

@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../prisma.js';
@@ -136,7 +137,7 @@ router.get('/current', requireAuth, requireCompany, async (req: CompanyScopedReq
       }
     });
   } catch (err: any) {
-    console.error('Failed to get current license:', err);
+    failure('Failed to get current license:', err);
     res.status(500).json({ error: 'Failed to retrieve license information.' });
   }
 });
@@ -196,7 +197,7 @@ router.post('/activate', requireAuth, requireCompany, async (req: CompanyScopedR
       license: updated
     });
   } catch (err: any) {
-    console.error('Failed to activate license:', err);
+    failure('Failed to activate license:', err);
     res.status(500).json({ error: 'Could not activate license. Please try again.' });
   }
 });
@@ -302,7 +303,7 @@ router.post('/admin/generate', requireSuperAdmin, async (req: AuthenticatedReque
       } : null
     });
   } catch (err: any) {
-    console.error('Failed to generate license and vendor account:', err);
+    failure('Failed to generate license and vendor account:', err);
     res.status(500).json({ error: 'Could not generate license key.' });
   }
 });
@@ -366,7 +367,7 @@ router.get('/admin/list', requireSuperAdmin, async (_req: AuthenticatedRequest, 
 
     res.json({ licenses: formatted });
   } catch (err: any) {
-    console.error('Failed to list licenses:', err);
+    failure('Failed to list licenses:', err);
     res.status(500).json({ error: 'Could not load licenses list.' });
   }
 });
@@ -438,7 +439,7 @@ const handleResetVendorPassword = async (req: AuthenticatedRequest, res: Respons
       vendorPassword: updatedLicense.vendorPassword
     });
   } catch (err: any) {
-    console.error('Failed to reset vendor password:', err);
+    failure('Failed to reset vendor password:', err);
     res.status(500).json({ error: 'Could not reset password.' });
   }
 };
@@ -477,7 +478,7 @@ const handleExtendLicense = async (req: AuthenticatedRequest, res: Response) => 
       license: updated
     });
   } catch (err: any) {
-    console.error('Failed to extend license:', err);
+    failure('Failed to extend license:', err);
     res.status(500).json({ error: 'Could not extend license.' });
   }
 };
@@ -513,7 +514,7 @@ const handleExpiryLicense = async (req: AuthenticatedRequest, res: Response) => 
       license: updated
     });
   } catch (err: any) {
-    console.error('Failed to update expiry:', err);
+    failure('Failed to update expiry:', err);
     res.status(500).json({ error: 'Could not update expiry date.' });
   }
 };
@@ -567,7 +568,7 @@ const handleStatusLicense = async (req: AuthenticatedRequest, res: Response) => 
           await revokeUserTokens(uid);
         }
       } catch (revErr) {
-        console.error('Failed to revoke sessions for suspended license:', revErr);
+        failure('Failed to revoke sessions for suspended license:', revErr);
       }
     }
 
@@ -576,7 +577,7 @@ const handleStatusLicense = async (req: AuthenticatedRequest, res: Response) => 
       license: updated
     });
   } catch (err: any) {
-    console.error('Failed to toggle status:', err);
+    failure('Failed to toggle status:', err);
     res.status(500).json({ error: 'Could not change license status.' });
   }
 };
@@ -597,7 +598,7 @@ router.delete('/admin/:id', requireSuperAdmin, async (req: AuthenticatedRequest,
 
     res.json({ message: 'License deleted successfully.' });
   } catch (err: any) {
-    console.error('Failed to delete license:', err);
+    failure('Failed to delete license:', err);
     res.status(500).json({ error: 'Could not delete license.' });
   }
 });

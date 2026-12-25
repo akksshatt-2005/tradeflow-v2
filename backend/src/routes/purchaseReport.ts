@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Prisma } from '@prisma/client';
 import type { Response } from 'express';
 import type { CompanyScopedRequest } from '../middleware/company.js';
@@ -153,7 +154,7 @@ export async function purchaseReport(req: CompanyScopedRequest, res: Response) {
       })),
     });
   } catch (error) {
-    console.error('Purchase report failed:', error);
+    failure('Purchase report failed:', error);
     res.status(500).json({ error: 'Failed to load purchase report' });
   }
 }

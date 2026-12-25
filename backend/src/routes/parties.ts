@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { requireCompany, CompanyScopedRequest } from '../middleware/company.js';
@@ -164,7 +165,7 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
 
     res.status(200).json({ parties: formatted });
   } catch (error: any) {
-    console.error('Error fetching parties:', error);
+    failure('Error fetching parties:', error);
     res.status(500).json({ error: 'Failed to fetch parties' });
   }
 });
@@ -258,8 +259,8 @@ router.post('/bulk-import', async (req: CompanyScopedRequest, res: Response) => 
       message: `Successfully imported ${validParties.length} party ledgers.`
     });
   } catch (error: any) {
-    console.error('Failed to bulk import party ledgers:', error);
-    res.status(500).json({ error: error.message || 'Failed to bulk import party ledgers' });
+    failure('Failed to bulk import party ledgers:', error);
+    res.status(500).json({ error: 'Failed to bulk import party ledgers' });
   }
 });
 
@@ -404,8 +405,8 @@ router.post('/', idempotencyMiddleware, async (req: CompanyScopedRequest, res: R
       message: `${partyType === 'supplier' ? 'Supplier' : 'Customer'} ledger created successfully`
     });
   } catch (error: any) {
-    console.error('Error creating party:', error);
-    res.status(500).json({ error: error.message || 'Failed to create party ledger' });
+    failure('Error creating party:', error);
+    res.status(500).json({ error: 'Failed to create party ledger' });
   }
 });
 
@@ -435,7 +436,7 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error fetching party:', error);
+    failure('Error fetching party:', error);
     res.status(500).json({ error: 'Failed to fetch party' });
   }
 });
@@ -549,8 +550,8 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
       message: 'Ledger updated successfully'
     });
   } catch (error: any) {
-    console.error('Error updating party:', error);
-    res.status(500).json({ error: error.message || 'Failed to update party' });
+    failure('Error updating party:', error);
+    res.status(500).json({ error: 'Failed to update party' });
   }
 });
 
@@ -648,7 +649,7 @@ router.get('/:id/statement', async (req: CompanyScopedRequest, res: Response) =>
         orderBy: { purchaseDate: 'asc' }
       });
     } catch (e: any) {
-      console.warn('Purchases query error:', e.message);
+      failure('Purchases query error:', e);
     }
 
     try {
@@ -662,7 +663,7 @@ router.get('/:id/statement', async (req: CompanyScopedRequest, res: Response) =>
         orderBy: { returnDate: 'asc' }
       });
     } catch (e: any) {
-      console.warn('purchaseReturn query skipped:', e.message);
+      failure('purchaseReturn query skipped:', e);
     }
 
     try {
@@ -676,7 +677,7 @@ router.get('/:id/statement', async (req: CompanyScopedRequest, res: Response) =>
         orderBy: { invoiceDate: 'asc' }
       });
     } catch (e: any) {
-      console.warn('Invoices query error:', e.message);
+      failure('Invoices query error:', e);
     }
 
     try {
@@ -702,7 +703,7 @@ router.get('/:id/statement', async (req: CompanyScopedRequest, res: Response) =>
         orderBy: { paymentDate: 'asc' }
       });
     } catch (e: any) {
-      console.warn('Payments query error:', e.message);
+      failure('Payments query error:', e);
     }
 
     // Determine unlinked legacy payments from purchases and sales
@@ -1040,8 +1041,8 @@ router.get('/:id/statement', async (req: CompanyScopedRequest, res: Response) =>
     });
 
   } catch (error: any) {
-    console.error('Failed to load party statement:', error);
-    res.status(500).json({ error: error.message || 'Failed to retrieve party statement' });
+    failure('Failed to load party statement:', error);
+    res.status(500).json({ error: 'Failed to retrieve party statement' });
   }
 });
 
@@ -1132,8 +1133,8 @@ router.delete('/payments/:paymentId', async (req: CompanyScopedRequest, res: Res
       deletedPaymentId: paymentId
     });
   } catch (error: any) {
-    console.error('Error voiding payment voucher:', error);
-    res.status(500).json({ error: error.message || 'Failed to void payment voucher' });
+    failure('Error voiding payment voucher:', error);
+    res.status(500).json({ error: 'Failed to void payment voucher' });
   }
 });
 
@@ -1252,8 +1253,8 @@ router.get('/:id/unpaid-bills', async (req: CompanyScopedRequest, res: Response)
       }))
     });
   } catch (err: any) {
-    console.error('Error fetching unpaid bills:', err);
-    res.status(500).json({ error: err.message || 'Failed to load unpaid bills' });
+    failure('Error fetching unpaid bills:', err);
+    res.status(500).json({ error: 'Failed to load unpaid bills' });
   }
 });
 
@@ -1378,8 +1379,8 @@ router.post('/:id/payments', idempotencyMiddleware, async (req: CompanyScopedReq
       party: result.updatedParty
     });
   } catch (error: any) {
-    console.error('Failed to record party payment:', error);
-    res.status(500).json({ error: error.message || 'Failed to record payment' });
+    failure('Failed to record party payment:', error);
+    res.status(500).json({ error: 'Failed to record payment' });
   }
 });
 

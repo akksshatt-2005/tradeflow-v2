@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import prisma from '../prisma.js';
@@ -68,7 +69,7 @@ router.post('/signup', async (req: Request, res: Response) => {
       companies: []
     });
   } catch (error: any) {
-    console.error('Signup error:', error);
+    failure('Signup error:', error);
     res.status(500).json({ error: 'Internal server error during registration' });
   }
 });
@@ -192,7 +193,7 @@ router.post('/login', async (req: Request, res: Response) => {
       companies
     });
   } catch (error: any) {
-    console.error('Login error:', error);
+    failure('Login error:', error);
     res.status(500).json({ error: 'Internal server error during login' });
   }
 });
@@ -253,7 +254,7 @@ router.post('/refresh', async (req: Request, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Token refresh error:', error);
+    failure('Token refresh error:', error);
     res.status(500).json({ error: 'Failed to refresh token' });
   }
 });

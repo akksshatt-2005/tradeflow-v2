@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { purchaseReport } from './purchaseReport.js';
 import { Router, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
@@ -338,8 +339,8 @@ router.get('/', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error listing purchases:', error);
-    res.status(500).json({ error: error.message || 'Failed to list purchases' });
+    failure('Error listing purchases:', error);
+    res.status(500).json({ error: 'Failed to list purchases' });
   }
 });
 
@@ -758,8 +759,8 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
     });
   } catch (error: any) {
     if (error instanceof PackConflict) { res.status(409).json({error:error.message}); return; }
-    console.error('Error creating purchase bill:', error);
-    res.status(500).json({ error: error.message || 'Failed to record purchase bill' });
+    failure('Error creating purchase bill:', error);
+    res.status(500).json({ error: 'Failed to record purchase bill' });
   }
 });
 
@@ -1284,8 +1285,8 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
     });
   } catch (error: any) {
     if (error instanceof PackConflict) { res.status(409).json({error:error.message}); return; }
-    console.error('Error updating purchase bill:', error);
-    res.status(500).json({ error: error.message || 'Failed to update purchase bill' });
+    failure('Error updating purchase bill:', error);
+    res.status(500).json({ error: 'Failed to update purchase bill' });
   }
 });
 
@@ -1382,8 +1383,8 @@ router.get('/:id', async (req: CompanyScopedRequest, res: Response) => {
       }
     });
   } catch (error: any) {
-    console.error('Error fetching purchase bill:', error);
-    res.status(500).json({ error: error.message || 'Failed to fetch purchase details' });
+    failure('Error fetching purchase bill:', error);
+    res.status(500).json({ error: 'Failed to fetch purchase details' });
   }
 });
 
@@ -1482,8 +1483,8 @@ router.post('/:id/payment', idempotencyMiddleware, async (req: CompanyScopedRequ
       message: `Payment of ₹${actualPayment.toFixed(2)} recorded successfully on ${effectivePaymentDate.toLocaleDateString('en-IN')}`
     });
   } catch (error: any) {
-    console.error('Error recording purchase payment:', error);
-    res.status(500).json({ error: error.message || 'Failed to record payment' });
+    failure('Error recording purchase payment:', error);
+    res.status(500).json({ error: 'Failed to record payment' });
   }
 });
 
@@ -1551,8 +1552,8 @@ router.delete('/payments/:paymentId', async (req: CompanyScopedRequest, res: Res
       deletedPaymentId: paymentId
     });
   } catch (error: any) {
-    console.error('Error voiding payment:', error);
-    res.status(500).json({ error: error.message || 'Failed to void payment voucher' });
+    failure('Error voiding payment:', error);
+    res.status(500).json({ error: 'Failed to void payment voucher' });
   }
 });
 
@@ -1715,8 +1716,8 @@ router.delete('/:id', async (req: CompanyScopedRequest, res: Response) => {
       status: 'CANCELLED'
     });
   } catch (error: any) {
-    console.error('Error cancelling purchase:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to cancel purchase' });
+    failure('Error cancelling purchase:', error);
+    res.status(error.statusCode || 500).json({ error: (error.statusCode < 500 && error.message) || 'Failed to cancel purchase' });
   }
 });
 
@@ -1755,8 +1756,8 @@ router.post('/:id/cancel', async (req: CompanyScopedRequest, res: Response) => {
       status: 'CANCELLED'
     });
   } catch (error: any) {
-    console.error('Error cancelling purchase:', error);
-    res.status(error.statusCode || 500).json({ error: error.message || 'Failed to cancel purchase' });
+    failure('Error cancelling purchase:', error);
+    res.status(error.statusCode || 500).json({ error: (error.statusCode < 500 && error.message) || 'Failed to cancel purchase' });
   }
 });
 

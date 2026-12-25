@@ -228,7 +228,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   // while item edits still trigger the > ₹500 10% auto-discount rule cleanly.
   const hasEditedItemsRef = useRef(false);
   const submittingRef = useRef(false);
-  submittingRef.current = submitting;
+
 
   // Stable idempotency key for the current bill (rotated after each successful save)
   // Using a ref so the same key is reused across all retry attempts for one bill action.
@@ -668,7 +668,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   }, [invoiceItems.length, onBack]);
 
   const handleSaveInvoice = async () => {
-    if (!activeCompany) return;
+    if (submittingRef.current || !activeCompany) return;
     if (invoiceItems.length === 0) {
       setError('Please add at least one medicine item to generate invoice.');
       return;
@@ -676,6 +676,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
     // Negative stock is allowed (Tally Prime / Marg ERP style) for fast retail checkout
     try {
+      submittingRef.current = true;
       setSubmitting(true);
       setError(null);
 
@@ -793,6 +794,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           .catch(() => {});
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

@@ -1,3 +1,4 @@
+import { failure } from '../utils/logger.js';
 import { Response, NextFunction } from 'express';
 import { AuthenticatedRequest } from './auth.js';
 import prisma from '../prisma.js';
@@ -71,7 +72,7 @@ export async function requireCompany(req: CompanyScopedRequest, res: Response, n
 
     next();
   } catch (error: any) {
-    console.error('Company middleware verification error:', error);
+    failure('Company middleware verification error:', error);
     res.status(500).json({ error: 'Failed to verify company membership' });
   }
 }

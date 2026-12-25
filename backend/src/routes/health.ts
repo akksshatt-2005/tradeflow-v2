@@ -1,7 +1,12 @@
+import { available } from '../utils/readiness.js';
 import { Router, Request, Response } from 'express';
 import prisma from '../prisma.js';
 
 const router = Router();
+router.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 
 /**
  * GET /health
@@ -22,8 +27,7 @@ router.get('/', (req: Request, res: Response) => {
  */
 router.get('/db', async (req: Request, res: Response) => {
   const start = Date.now();
-  try {
-    await prisma.$queryRaw`SELECT 1`;
+  if (await available()) {
     const latencyMs = Date.now() - start;
     res.status(200).json({
       status: 'ok',
@@ -31,13 +35,13 @@ router.get('/db', async (req: Request, res: Response) => {
       latencyMs,
       timestamp: new Date().toISOString()
     });
-  } catch (err: any) {
+  } else {
     const latencyMs = Date.now() - start;
     res.status(500).json({
       status: 'error',
       database: 'disconnected',
       latencyMs,
-      error: err.message
+      error: 'Database unavailable'
     });
   }
 });
@@ -91,7 +95,7 @@ async function handleHeartbeat(req: Request, res: Response) {
 
     res.status(200).json({
       status: 'ok',
-      message: 'Supabase heartbeat write successful. Inactivity counter reset.',
+      message: 'Database heartbeat write successful. Inactivity counter reset.',
       lastSeen: heartbeat.lastSeen,
       service: heartbeat.serviceName,
       timestampIST: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
@@ -100,7 +104,7 @@ async function handleHeartbeat(req: Request, res: Response) {
     res.status(500).json({
       status: 'error',
       message: 'Failed to record heartbeat into database',
-      error: error.message
+      error: 'Database unavailable'
     });
   }
 }
