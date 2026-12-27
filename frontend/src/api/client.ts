@@ -146,68 +146,39 @@ export function generateIdempotencyKey(): string {
   return 'idem-' + Math.random().toString(36).substring(2, 15) + '-' + Date.now();
 }
 
-let prewarmPolling = false;
+let pendingHealth: Promise<boolean> | undefined;
 
-/**
- * Rule F1: Pre-warm server on load with silent check first
- */
-export async function prewarmServer(force: boolean = false): Promise<boolean> {
-  if (force) {
-    prewarmPolling = false;
-  } else if (prewarmPolling) {
-    return false;
-  }
-  prewarmPolling = true;
+export function prewarmServer(_force = false): Promise<boolean> {
+  return pendingHealth ??= checkHealth().finally(() => { pendingHealth = undefined; });
+}
 
-  const startTime = Date.now();
-  const maxWait = 90 * 1000;
-
-  try {
-    // 1. Silent check first - if server is already online, do NOT show waking banner!
+async function checkHealth(): Promise<boolean> {
+  const started = Date.now();
+  const remaining = () => 90000 - (Date.now() - started);
+  let delay = 2000;
+  while (remaining() > 0) {
     try {
-      const res = await fetch(`${API_BASE_URL}/health`, {
-        method: 'GET',
-        signal: AbortSignal.timeout(8000), cache: 'no-store'
+      const res = await fetch(API_BASE_URL + '/health', {
+        method: 'GET', cache: 'no-store',
+        signal: AbortSignal.timeout(Math.max(1, Math.min(30000, remaining())))
       });
-      if (res.ok) {
+      if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
         updateServerState({ isOnline: true, isWakingUp: false, error: null, elapsedSeconds: 0 });
-        prewarmPolling = false;
         return true;
       }
-    } catch (_) {
-      // Failed -> Server is cold-starting
-      updateServerState({ isOnline: false, isWakingUp: true, elapsedSeconds: 0, error: null });
+      if (res.headers.get('x-tradeflow-status') === 'challenge' ||
+          ![502, 503, 504].includes(res.status)) break;
+    } catch {
+      // Retry only this read-only readiness check.
     }
-
-    // 2. Active polling loop until awake
-    while (Date.now() - startTime < maxWait) {
-      await new Promise(r => setTimeout(r, 2000));
-      try {
-        const res = await fetch(`${API_BASE_URL}/health`, {
-          method: 'GET',
-          signal: AbortSignal.timeout(8000), cache: 'no-store'
-        });
-        if (res.ok) {
-          updateServerState({ isOnline: true, isWakingUp: false, error: null, elapsedSeconds: 0 });
-          prewarmPolling = false;
-          return true;
-        }
-      } catch (_) {
-        // Continue to retry
-      }
-
-      const elapsed = Math.floor((Date.now() - startTime) / 1000);
-      updateServerState({ isOnline: false, isWakingUp: true, elapsedSeconds: elapsed, error: null });
-    }
-
-    updateServerState({
-      isOnline: false,
-      isWakingUp: false,
-      error: 'The server is taking longer than expected to wake up. Please click Retry.'
-    });
-  } finally {
-    prewarmPolling = false;
+    updateServerState({ isOnline: false, isWakingUp: true, error: null,
+      elapsedSeconds: Math.floor((Date.now() - started) / 1000) });
+    if (remaining() <= delay) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    delay = Math.min(10000, delay * 2);
   }
+  updateServerState({ isOnline: false, isWakingUp: false,
+    error: 'Unable to connect to TradeFlow. Please retry shortly.' });
   return false;
 }
 

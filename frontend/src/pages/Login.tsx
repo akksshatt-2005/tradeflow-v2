@@ -1,3 +1,4 @@
+import { prewarmServer } from '../api/client';
 import React, { useState, FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { Building2, Lock, User, AlertCircle, ArrowRight } from 'lucide-react';
@@ -9,16 +10,26 @@ export default function Login({ onSwitchToSignup }: { onSwitchToSignup: () => vo
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
+  const [connecting, setConnecting] = useState(false);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setConnecting(true);
     setError(null);
     setSubmitting(true);
 
     try {
+      if (!(await prewarmServer())) {
+        setError('Cannot reach TradeFlow. Your sign-in was not sent. Please try again shortly.');
+        return;
+      }
+      setConnecting(false);
       await login(username, password);
     } catch (err: any) {
       setError(err.message || 'Login failed. Please check your credentials.');
     } finally {
+      setConnecting(false);
       setSubmitting(false);
     }
   };
@@ -126,7 +137,7 @@ export default function Login({ onSwitchToSignup }: { onSwitchToSignup: () => vo
             className="btn btn-primary"
             style={{ width: '100%', padding: '9px', fontSize: '13px', marginTop: '6px' }}
           >
-            {submitting ? 'Signing in...' : 'Sign In'}
+            {connecting ? 'Connecting to TradeFlow...' : submitting ? 'Signing in...' : 'Sign In'}
             {!submitting && <ArrowRight size={14} />}
           </button>
         </form>
