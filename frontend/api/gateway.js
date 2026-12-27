@@ -27,6 +27,7 @@ export default async function gateway(req, res) {
     });
     const type = upstream.headers.get('content-type') ?? '';
     if (type.includes('text/html') || upstream.headers.has('cf-mitigated')) {
+      res.setHeader('X-TradeFlow-Status', upstream.headers.has('cf-mitigated') ? 'challenge' : 'upstream-html');
       return res.status(503).json({error: 'TradeFlow is temporarily unavailable.'});
     }
     const data = Buffer.from(await upstream.arrayBuffer());
