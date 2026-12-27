@@ -2,12 +2,12 @@
  * Trade Flow v2 - Resilient API Client
  * 
  * Complies with:
- * - Rule A4: Same-origin production requests through Vercel
+ * - Rule A4: Prefer Vercel, with configured backend fallback
  * - Rule B2 & C3: 15m Access JWT with ONE shared in-flight refresh promise on 401 retry
  * - Rule C1: Flatten validation arrays into readable error messages
  * - Rule C2: Silently ignore AbortError from cancelled requests
  * - Rule F1: Pre-warm GET /health
- * - Rule F2: 90-second Render wake-up handling with exponential backoff
+ * - Rule F2: 30-second readiness budget with bounded backoff
  * - Rule F3: Client-side Idempotency Key injection
  */
 
@@ -20,28 +20,42 @@ export let API_BASE_URL = preferredApi;
 
 // Only probe read-only endpoints when selecting a route. Never race a rotating
 // refresh token or a billing operation across the gateway and the direct API.
-export async function waitForDatabase(signal: AbortSignal) {
+const readinessMs = 30000;
+
+async function selectReadyRoute(path: '/health' | '/health/db', signal: AbortSignal) {
   const routes = [...new Set([preferredApi, configuredApi])];
-  const deadline = Date.now() + 90000;
-  for (let attempt = 0; Date.now() < deadline; attempt++) {
-    signal.throwIfAborted();
-    const base = routes[attempt % routes.length];
-    try {
-      const res = await fetch(base + '/health/db', {
-        cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(Math.min(8000, Math.max(1, deadline - Date.now())))])
-      });
-      if (res.ok && (await res.json()).database === 'connected') {
-        signal.throwIfAborted();
-        API_BASE_URL = base;
-        return;
-      }
-    } catch {
+  const deadline = Date.now() + readinessMs;
+  for (let round = 0; Date.now() < deadline; round++) {
+    for (const base of routes) {
       signal.throwIfAborted();
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      try {
+        const res = await fetch(base + path, {
+          method: 'GET', cache: 'no-store', credentials: 'omit', redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(Math.min(5000, left))])
+        });
+        if (!res.ok || !res.headers.get('content-type')?.includes('application/json')) continue;
+        const data = await res.json();
+        signal.throwIfAborted();
+        if (Date.now() < deadline && data?.status === 'ok' &&
+            (path === '/health' || data.database === 'connected')) {
+          API_BASE_URL = base;
+          return;
+        }
+      } catch {
+        signal.throwIfAborted();
+      }
     }
-    await new Promise(resolve => setTimeout(resolve, Math.min(1000 * (attempt + 1), 4000)));
+    const delay = Math.min(1000 * (round + 1), 5000);
+    if (Date.now() + delay >= deadline) break;
+    await new Promise(resolve => setTimeout(resolve, delay));
   }
-  throw new Error('Database is still waking up');
+  throw new Error('TradeFlow is unavailable. Please try again.');
+}
+
+export function waitForDatabase(signal: AbortSignal) {
+  return selectReadyRoute('/health/db', signal);
 }
 
 // Only the read-only company lookup can switch routes with an existing token.
@@ -97,7 +111,7 @@ let serverState: ServerState = {
   isWakingUp: false,
   isOnline: true,
   elapsedSeconds: 0,
-  maxRetrySeconds: 90,
+  maxRetrySeconds: readinessMs / 1000,
   error: null
 };
 
@@ -153,33 +167,16 @@ export function prewarmServer(_force = false): Promise<boolean> {
 }
 
 async function checkHealth(): Promise<boolean> {
-  const started = Date.now();
-  const remaining = () => 90000 - (Date.now() - started);
-  let delay = 2000;
-  while (remaining() > 0) {
-    try {
-      const res = await fetch(API_BASE_URL + '/health', {
-        method: 'GET', cache: 'no-store',
-        signal: AbortSignal.timeout(Math.max(1, Math.min(30000, remaining())))
-      });
-      if (res.ok && !res.headers.get('content-type')?.includes('text/html')) {
-        updateServerState({ isOnline: true, isWakingUp: false, error: null, elapsedSeconds: 0 });
-        return true;
-      }
-      if (res.headers.get('x-tradeflow-status') === 'challenge' ||
-          ![502, 503, 504].includes(res.status)) break;
-    } catch {
-      // Retry only this read-only readiness check.
-    }
-    updateServerState({ isOnline: false, isWakingUp: true, error: null,
-      elapsedSeconds: Math.floor((Date.now() - started) / 1000) });
-    if (remaining() <= delay) break;
-    await new Promise(resolve => setTimeout(resolve, delay));
-    delay = Math.min(10000, delay * 2);
+  updateServerState({ isOnline: false, isWakingUp: true, error: null, elapsedSeconds: 0 });
+  try {
+    await selectReadyRoute('/health', AbortSignal.timeout(readinessMs));
+    updateServerState({ isOnline: true, isWakingUp: false, error: null, elapsedSeconds: 0 });
+    return true;
+  } catch {
+    updateServerState({ isOnline: false, isWakingUp: false,
+      error: 'Unable to connect to TradeFlow. Please retry shortly.' });
+    return false;
   }
-  updateServerState({ isOnline: false, isWakingUp: false,
-    error: 'Unable to connect to TradeFlow. Please retry shortly.' });
-  return false;
 }
 
 /**

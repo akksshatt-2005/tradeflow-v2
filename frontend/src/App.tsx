@@ -10,7 +10,7 @@ import Dashboard from './pages/Dashboard';
 const SuperAdminPortal = React.lazy(() => import('./pages/SuperAdminPortal'));
 
 function MainApp() {
-  const { user, activeCompany, loading, connectionFailed, connectionStep, elapsed, canRetry, willRetry, reconnect, showLogin } = useAuth();
+  const { user, activeCompany, loading, connectionFailed, connectionStep, elapsed, canRetry, reconnect, showLogin } = useAuth();
   const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
   const [forceCompanySelection, setForceCompanySelection] = useState(false);
   const [isSuperAdminRoute, setIsSuperAdminRoute] = useState(() => {
@@ -59,14 +59,14 @@ function MainApp() {
             {connectionFailed ? 'Couldn’t connect to TradeFlow' : 'Connecting to TradeFlow…'}
           </strong>
           <p>{connectionFailed
-            ? (willRetry ? 'Retrying automatically in 10 seconds.' : 'Try again when you’re ready, or sign in.')
+            ? 'Try again when you’re ready, or sign in.'
             : connectionStep}</p>
           {loading && elapsed >= 3 && <p aria-live="off">{elapsed} seconds elapsed</p>}
           {(connectionFailed || (canRetry && elapsed >= 5)) && <button type="button" onClick={reconnect}
             style={{ padding: '10px 22px', borderRadius: 8, border: 0, color: 'white', background: '#1559ac', cursor: 'pointer' }}>
             Retry connection
           </button>}
-          {connectionFailed && <button type="button" onClick={showLogin}
+          {(connectionFailed || canRetry) && <button type="button" onClick={showLogin}
             style={{ padding: '10px 16px', background: 'transparent', border: 0, color: '#1559ac', cursor: 'pointer' }}>
             Sign in instead
           </button>}

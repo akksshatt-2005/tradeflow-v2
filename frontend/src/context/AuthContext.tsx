@@ -42,7 +42,6 @@ interface AuthContextType {
   connectionStep: string;
   elapsed: number;
   canRetry: boolean;
-  willRetry: boolean;
   reconnect: () => void;
   showLogin: () => void;
   login: (username: string, password: string) => Promise<void>;
@@ -69,7 +68,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [connectionStep, setConnectionStep] = useState('Checking the server and database…');
   const [elapsed, setElapsed] = useState(0);
   const [canRetry, setCanRetry] = useState(false);
-  const [autoRetries, setAutoRetries] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [manualLogin, setManualLogin] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -93,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCanRetry(true);
     setConnectionStep('Checking the server and database…');
     const started = Date.now();
-    let deadline = started + 90000;
+    let deadline = started + 30000;
     // A background tab may pause browser timers. Check wall time on return too.
     const tick = () => {
       if (signal.aborted) return;
@@ -170,19 +168,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => { stopClock(); controller.abort(); };
   }, [attempt, manualLogin]);
 
-  useEffect(() => {
-    if (!connectionFailed) return;
-    const retry = () => setAttempt(n => n + 1);
-    const timer = autoRetries < 2 ? window.setTimeout(() => {
-      setAutoRetries(n => n + 1);
-      retry();
-    }, 10000) : undefined;
-    window.addEventListener('online', retry);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('online', retry);
-    };
-  }, [connectionFailed, autoRetries]);
 
   useEffect(() => {
 
@@ -325,9 +310,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         connectionStep,
         elapsed,
         canRetry,
-        willRetry: autoRetries < 2,
-        reconnect: () => { setAutoRetries(0); setAttempt(n => n + 1); },
-        showLogin: () => setManualLogin(true),
+        reconnect: () => { setAttempt(n => n + 1); },
+        showLogin: () => { setAccessToken(null); setManualLogin(true); },
         login,
         signup,
         selectCompany,
