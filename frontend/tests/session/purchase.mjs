@@ -11,8 +11,14 @@ try {
     await route.fulfill({response:res, body});
   });
   const mock = (path, body) => p.route('**/src/'+path+'*', route => route.fulfill({contentType:'application/javascript',body}));
+  await mock('pages/NewPurchase.tsx', `
+    import React from '/node_modules/.vite/deps/react.js';
+    import Purchase from '/src/pages/NewPurchase.tsx?test-purchase';
+    export default function App(){return React.createElement(Purchase,{onCreated:()=>{},onBack:()=>{}})}
+  `);
+  await p.route('**/src/pages/NewPurchase.tsx?test-purchase', route => route.continue());
   await mock('context/AuthContext.tsx', 'export const useAuth=()=>({activeCompany:{id:"test"}})');
-  await mock('api/client.ts', 'export const api={get:async()=>({items:[{name:"Sample",id:"a",conversionFactor:10,batches:[{id:"b",batchNumber:"LOT-1",currentStock:20,expiryDate:"2030-05-31",mrp:50,ptr:40}]}],parties:[{name:"Vendor",id:"1"}]})}');
+  await mock('api/client.ts', 'window.bills=[];export const api={post:async(url,data)=>window.bills.push(data),get:async()=>({items:[{name:"Sample",id:"a",conversionFactor:10,batches:[{id:"b",batchNumber:"LOT-1",currentStock:20,expiryDate:"2030-05-31",mrp:50,ptr:40}]}],parties:[{name:"Vendor",id:"1"}]})}');
   await p.goto(process.argv[2] || 'http://127.0.0.1:4197');
   const party = p.getByPlaceholder(/Type party/);
   await party.waitFor({timeout:5000});
@@ -32,44 +38,65 @@ try {
   await key('Enter');
   await focus(p.locator('input[type=date]').last());
   await key('Enter');
-  const inputs = p.locator('tbody tr').first().locator('input');
-  await focus(inputs.first());
-  await p.keyboard.type('Sample');
-  for (let i=1;i<12;i++) {
-    await key('Enter');
+  const search = p.getByLabel('Search purchase medicines');
+  const paid = p.getByLabel('Amount paid');
+  await focus(search);
+  assert.ok(await search.evaluate(el=>el.getBoundingClientRect().bottom < document.querySelector('table').getBoundingClientRect().top));
+  const enter = () => key('Enter');
+  const type = s => p.keyboard.type(s);
+  const rows = p.locator('tbody tr');
+  const inputs = rows.first().locator('input');
+  await type('Sample');
+  await enter();
+  for (let i=0;i<11;i++) {
     await focus(inputs.nth(i));
-    if (i===3) {
+    if(i===2) {
       await key('ArrowDown');
-      await key('Enter');
+      await enter();
       assert.equal(await inputs.nth(i).inputValue(),'LOT-1');
-      assert.equal(await inputs.nth(4).inputValue(),'05');
+      assert.equal(await inputs.nth(3).inputValue(),'05');
       await inputs.nth(i).focus();
-      await p.keyboard.type('NEW-2');
+      await type('NEW-2');
       assert.equal(await inputs.nth(i).inputValue(),'NEW-2');
-      assert.equal(await inputs.nth(4).inputValue(),'');
+      assert.equal(await inputs.nth(3).inputValue(),'');
     }
+    if(i===3) await type('5');
+    if(i===4) { await type('30'); continue; }
+    if(i===5 || i===6) assert.equal(await inputs.nth(i).inputValue(),'');
+    if(i===5) await type('3');
+    await enter();
   }
-  await p.keyboard.type('50');
-  await key('Enter');
-  await p.waitForFunction(()=>document.activeElement===document.querySelectorAll('tbody tr')[1]?.querySelector('input'),null,{timeout:2500});
-  await p.keyboard.down('Backspace');
-  await p.keyboard.down('Backspace');
-  await p.keyboard.up('Backspace');
-  await focus(inputs.nth(11));
-  assert.equal(await inputs.nth(11).inputValue(),'50');
-  for (let i=11;i>0;i--) {
-    await inputs.nth(i).fill('');
+  await focus(search);
+  await type('Sample');
+  await enter();
+  assert.equal(await rows.count(),2);
+  const second=rows.nth(1).locator('input');
+  for(let i=10;i>=0;i--){
+    await second.nth(i).fill('');
     await key('Backspace');
-    await focus(inputs.nth(i-1));
+    if(i) await focus(second.nth(i-1));
   }
-  await key('Enter');
-  await focus(inputs.nth(1));
-  assert.equal(await inputs.nth(1).inputValue(),'');
+  await focus(inputs.nth(10));
+  assert.equal(await rows.count(),1);
+  assert.equal(await inputs.nth(5).inputValue(),'3');
+  await enter();
+  await type('end');
+  await p.getByText(/End of list/).waitFor({timeout:2000});
+  await enter();
+  await focus(paid);
+  assert.equal(await paid.inputValue(),'');
+  await enter();
+  assert.equal(await p.evaluate(()=>window.bills.length),0);
   await key('Backspace');
-  await inputs.first().fill('');
-  await key('Backspace');
-  await focus(p.locator('input[type=date]').last());
-  await key('Alt+p');
-  await focus(p.locator('input[placeholder="0.00"]').last());
-  console.log('Purchase keyboard flow passed');
+  await focus(search);
+  await type('END');
+  await enter();
+  const amount=process.argv[3] ?? '40.50';
+  await type(amount);
+  await enter();
+  const bills=await p.evaluate(()=>window.bills);
+  assert.equal(bills.length,1);
+  assert.equal(bills[0].paidAmount,Number(amount));
+  assert.deepEqual(bills[0].items.map(i=>[i.medicineName,i.batchNumber,i.quantity]),[['Sample','NEW-2','3']]);
+  console.log('Purchase keyboard flow and payment passed');
 } finally { await browser.close(); }

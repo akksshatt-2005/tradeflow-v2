@@ -115,7 +115,7 @@ export default function NewPurchase({
   const [purchaseType, setPurchaseType] = useState<'TAX' | 'RETAIL' | 'CHALLAN'>('TAX'); // Type:
   const [dueDate, setDueDate] = useState('');
   const [paymentMode, setPaymentMode] = useState<'CREDIT' | 'CASH' | 'BANK_TRANSFER' | 'UPI'>('CREDIT');
-  const [paidAmount, setPaidAmount] = useState('0');
+  const [paidAmount, setPaidAmount] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -133,14 +133,14 @@ export default function NewPurchase({
   const entryNoRef = useRef<HTMLInputElement>(null);
   const entryDateRef = useRef<HTMLInputElement>(null);
   const paidRef = useRef<HTMLInputElement>(null);
-  const unchangedMedicine = useRef<number | null>(null);
+
   const movedBack = useRef(false);
   const packRefs = useRef<(HTMLInputElement | null)[]>([]);
   const hsnRefs = useRef<(HTMLInputElement | null)[]>([]);
   const partyBillNoInputRef = useRef<HTMLInputElement>(null);
   const billDateInputRef = useRef<HTMLInputElement>(null);
 
-  const medInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const searchRef = useRef<HTMLInputElement>(null);
   const batchInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const expMonthInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const expYearInputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -181,9 +181,14 @@ export default function NewPurchase({
   });
 
   // Rows State - Initialized empty without dummy values
-  const [rows, setRows] = useState<PurchaseRow[]>([
-    createEmptyRow('row-1')
-  ]);
+  const [rows, setRows] = useState<PurchaseRow[]>([]);
+  const [replaceIndex, setReplaceIndex] = useState<number | null>(null);
+  const pendingPack = useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    if (pendingPack.current === null) return;
+    packRefs.current[pendingPack.current]?.focus();
+    pendingPack.current = null;
+  }, [rows]);
 
   // Autocomplete search states
   const [activeSearchRowIndex, setActiveSearchRowIndex] = useState<number | null>(null);
@@ -365,7 +370,7 @@ export default function NewPurchase({
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
       // Do not close if clicking inside any medicine input or inside the dropdown
-      const isInputClick = medInputRefs.current.some(input => input && input.contains(target));
+      const isInputClick = searchRef.current?.contains(target);
       if (!isInputClick && searchDropdownRef.current && !searchDropdownRef.current.contains(target)) {
         setActiveSearchRowIndex(null);
       }
@@ -378,6 +383,7 @@ export default function NewPurchase({
   useEffect(() => {
     if (!activeCompany || activeSearchRowIndex === null) return;
     const q = searchQuery.trim();
+    if (!q || q.toLowerCase() === 'end') return;
     const timer = setTimeout(async () => {
       try {
         const res = await api.get<{ items: MedicineItem[] }>(
@@ -439,7 +445,7 @@ export default function NewPurchase({
               const itemFactor = pi.conversionFactor || pi.item?.conversionFactor || 10;
               const packStr = /^\d/.test(pi.pack?.trim() || '') ? pi.pack.trim() : `1*${itemFactor}`;
               const factor = pi.pack ? parseRowPackFactor(packStr) : itemFactor;
-              let formattedQty = String(pi.quantity || 1);
+              let formattedQty = String(pi.quantity ?? '');
               let formattedFree = String(pi.freeQuantity || 0);
 
               if (factor > 1 && pi.quantity !== undefined && pi.quantity !== null) {
@@ -489,20 +495,18 @@ export default function NewPurchase({
   };
 
   const handleAddRow = () => {
-    const nextIdx = rows.length;
-    setRows(prev => [...prev, createEmptyRow(`row-${Date.now()}`)]);
-    setActiveRowIndex(nextIdx);
-    setTimeout(() => {
-      medInputRefs.current[nextIdx]?.focus();
-    }, 60);
+    setReplaceIndex(null);
+    setSearchQuery('');
+    setActiveSearchRowIndex(null);
+    searchRef.current?.focus();
   };
 
   const handleRemoveRow = (index: number) => {
-    if (rows.length === 1) return;
     setRows(prev => prev.filter((_, i) => i !== index));
-    if (activeRowIndex >= rows.length - 1) {
-      setActiveRowIndex(Math.max(0, rows.length - 2));
-    }
+    setActiveRowIndex(Math.max(0,index-1));
+    setReplaceIndex(null);
+    setSearchQuery('');
+    setActiveSearchRowIndex(null);
   };
 
   const handleRowChange = (index: number, field: keyof PurchaseRow, value: any) => {
@@ -531,15 +535,21 @@ export default function NewPurchase({
   };
 
   const handleSelectExistingMedicine = (index: number, med: MedicineItem) => {
+    if (rows[index]?.itemId === med.id) {
+      handleAddRow();
+      packRefs.current[index]?.focus();
+      return;
+    }
     const latestBatch = med.batches?.find(b => (b.conversionFactor ?? med.conversionFactor) === med.conversionFactor);
     const existingMrp = latestBatch?.mrp ? String(latestBatch.mrp) : '';
     const existingPtr = latestBatch?.ptr ? String(latestBatch.ptr) : '';
     const existingPts = latestBatch?.pts ? String(latestBatch.pts) : '';
 
+    const blank = createEmptyRow(crypto.randomUUID?.() ?? 'row-' + Date.now());
     setRows(prev => {
       const updated = [...prev];
       updated[index] = {
-        ...updated[index],
+        ...blank,
         itemId: med.id, packEntered: false, ratesEntered: false,
         medicineName: med.name,
         genericName: med.genericName || '',
@@ -559,17 +569,25 @@ export default function NewPurchase({
     setSearchQuery('');
     setMedDropdownIndex(0);
 
-    packRefs.current[index]?.focus();
+    pendingPack.current = index;
+    setReplaceIndex(null);
+    setActiveRowIndex(index);
   };
 
   const handleCreateNewMedicineInline = (index: number, customName: string) => {
     const cleanName = customName.trim();
-    if (!cleanName) return;
+    if (!cleanName || cleanName.toLowerCase() === 'end') return;
+    if (rows[index]?.medicineName === cleanName) {
+      handleAddRow();
+      packRefs.current[index]?.focus();
+      return;
+    }
 
+    const blank = createEmptyRow(crypto.randomUUID?.() ?? 'row-' + Date.now());
     setRows(prev => {
       const updated = [...prev];
       updated[index] = {
-        ...updated[index],
+        ...blank,
         itemId: '',
         medicineName: cleanName,
         genericName: '',
@@ -579,8 +597,8 @@ export default function NewPurchase({
         pts: '',
         hsnCode: '3004',
         sku: '',
-        pack: updated[index].pack || '1*10',
-        gstRate: updated[index].gstRate || '5',
+        pack: blank.pack,
+        gstRate: '5',
         isNewCatalog: true
       };
       return updated;
@@ -589,7 +607,9 @@ export default function NewPurchase({
     setSearchQuery('');
     setMedDropdownIndex(0);
 
-    packRefs.current[index]?.focus();
+    pendingPack.current = index;
+    setReplaceIndex(null);
+    setActiveRowIndex(index);
   };
 
   const handleQuickAddMedicineSubmit = async (e: React.FormEvent) => {
@@ -617,28 +637,10 @@ export default function NewPurchase({
       const createdMed = res.item;
       setMedicines(prev => [...prev, createdMed]);
 
-      // Populate into active row or current row
-      if (rows.length > 0 && activeRowIndex < rows.length) {
-        setRows(prev => {
-          const updated = [...prev];
-          updated[activeRowIndex] = {
-            ...updated[activeRowIndex],
-            itemId: createdMed.id,
-            medicineName: createdMed.name,
-            genericName: createdMed.genericName || '',
-            manufacturer: createdMed.manufacturer || '',
-            hsnCode: createdMed.hsnCode || '3004',
-            sku: createdMed.sku,
-            pack: createdMed.conversionFactor > 1 ? `1*${createdMed.conversionFactor}` : `1*1 (${createdMed.unit || 'Unit'})`,
-            gstRate: String(createdMed.gstRate ?? 5),
-            purchaseRate: String(newMedForm.defaultPtr || 100),
-            mrp: String(newMedForm.defaultMrp || 140),
-            pts: String(newMedForm.defaultPts || 120),
-            isNewCatalog: false
-          };
-          return updated;
-        });
-      }
+      handleSelectExistingMedicine(rows.length, createdMed);
+      handleRowChange(rows.length, 'purchaseRate', String(newMedForm.defaultPtr || ''));
+      handleRowChange(rows.length, 'mrp', String(newMedForm.defaultMrp || ''));
+      handleRowChange(rows.length, 'pts', String(newMedForm.defaultPts || ''));
 
       setShowAddMedicineModal(false);
       setSuccessMsg(`Medicine "${createdMed.name}" added to catalog!`);
@@ -795,6 +797,37 @@ export default function NewPurchase({
     }
   };
 
+  const cleanQuery = (searchQuery || '').trim().toLowerCase();
+  const exactMatch = (m: MedicineItem) => Number(m.name?.trim().toLowerCase() === cleanQuery || m.sku?.toLowerCase() === cleanQuery);
+  const filteredMedicines = cleanQuery.length === 0 ? [] : medicines.filter(m => {
+    if (!m) return false;
+    const nameMatch = (m.name || '').toLowerCase().includes(cleanQuery);
+    const skuMatch = Boolean(m.sku && (m.sku || '').toLowerCase().includes(cleanQuery));
+    const genMatch = Boolean(m.genericName && (m.genericName || '').toLowerCase().includes(cleanQuery));
+    return nameMatch || skuMatch || genMatch;
+  }).sort((a,b) => exactMatch(b) - exactMatch(a)).slice(0, 40);
+
+  const searchIndex = replaceIndex ?? rows.length;
+  const endRequested = cleanQuery === 'end';
+  const editMedicine = (index: number) => {
+    setReplaceIndex(index);
+    setSearchQuery(rows[index].medicineName);
+    setActiveSearchRowIndex(index);
+    setMedDropdownIndex(0);
+    searchRef.current?.focus();
+    requestAnimationFrame(()=>searchRef.current?.select());
+  };
+  const finishList = () => {
+    if (replaceIndex !== null || !rows.length) {
+      setError('Finish selecting the medicine before proceeding to payment.');
+      return;
+    }
+    setError(null);
+    setSearchQuery('');
+    setActiveSearchRowIndex(null);
+    paidRef.current?.focus();
+  };
+
   const handleSubmit = async () => {
     if (!activeCompany || submitting || saveInFlight.current) return;
     if (!selectedSupplierId) {
@@ -806,14 +839,17 @@ export default function NewPurchase({
       return;
     }
 
-    // Enter on the last MRP opens a fresh line. Never discard a partially entered line.
-    const billRows = rows.slice();
-    while (billRows.length > 1) {
-      const last = billRows[billRows.length - 1];
-      const blank = createEmptyRow(last.id);
-      if ((Object.keys(blank) as (keyof PurchaseRow)[]).some(key => last[key] !== blank[key])) break;
-      billRows.pop();
+    if (!rows.length || searchQuery.trim() || replaceIndex !== null) {
+      setError('Choose a medicine or finish the current search before saving.');
+      searchRef.current?.focus();
+      return;
     }
+    if (!paidAmount.trim() || Number(paidAmount) < 0 || !paidRef.current?.validity.valid) {
+      setError('Enter the amount paid to the supplier. Enter 0 for an unpaid bill.');
+      paidRef.current?.focus();
+      return;
+    }
+    const billRows = rows;
     for (let i = 0; i < billRows.length; i++) {
       const r = billRows[i];
       const medName = (r.medicineName || '').trim();
@@ -975,10 +1011,10 @@ export default function NewPurchase({
     if (!(e.target instanceof HTMLInputElement) || !['Enter', 'Backspace'].includes(e.key) ||
         showAddMedicineModal || showAddSupplierModal || correctionDialog.current?.open) return;
     if (e.target.hasAttribute('data-batch-input') && e.key === 'Enter') return;
-    const columns = [medInputRefs, packRefs, hsnRefs, batchInputRefs, expMonthInputRefs,
+    const columns = [packRefs, hsnRefs, batchInputRefs, expMonthInputRefs,
       expYearInputRefs, qtyInputRefs, freeInputRefs, rateInputRefs, discInputRefs, gstInputRefs, mrpInputRefs];
     const fields = [supplierInputRef.current, entryNoRef.current, entryDateRef.current,
-      partyBillNoInputRef.current, billDateInputRef.current,
+      partyBillNoInputRef.current, billDateInputRef.current, searchRef.current,
       ...rows.flatMap((_, i) => columns.map(column => column.current[i])), paidRef.current];
     const index = fields.indexOf(e.target);
     if (index < 0) return;
@@ -994,9 +1030,26 @@ export default function NewPurchase({
       return;
     }
     if (back && (e.target.value || e.target.validity.badInput || index === 0)) return;
-    // Supplier and medicine dropdowns commit their selection. MRP can append a row.
-    if (!back && (index === 0 || medInputRefs.current.includes(e.target) ||
-        mrpInputRefs.current.includes(e.target))) return;
+    if (e.target === searchRef.current) return;
+    if (e.target === paidRef.current) {
+      e.preventDefault();
+      if (back) searchRef.current?.focus();
+      else void handleSubmit();
+      return;
+    }
+    if (!back && (index === 0 || mrpInputRefs.current.includes(e.target))) return;
+    if (back && packRefs.current.includes(e.target)) {
+      e.preventDefault();
+      const i = packRefs.current.indexOf(e.target);
+      const r = rows[i];
+      if (!r.savedLine && ![r.hsnCode,r.batchNumber,r.expiryMonth,r.expiryYear,r.quantity,r.freeQuantity,
+          r.purchaseRate,r.discountPercent,r.gstRate,r.mrp].some(Boolean)) {
+        handleRemoveRow(i);
+        if (i) mrpInputRefs.current[i-1]?.focus();
+        else searchRef.current?.focus();
+      } else editMedicine(i);
+      return;
+    }
     const next = fields[index + (back ? -1 : 1)];
     if (!next) return;
     e.preventDefault();
@@ -1023,6 +1076,9 @@ export default function NewPurchase({
         if (!submitting && !e.repeat) {
           handleSubmit();
         }
+      } else if (e.key === 'F3') {
+        e.preventDefault();
+        searchRef.current?.focus();
       } else if (e.altKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         setShowSupplierDropdown(false);
@@ -1036,10 +1092,12 @@ export default function NewPurchase({
         handleAddRow();
       } else if (e.altKey && (e.key === 'd' || e.key === 'D')) {
         e.preventDefault();
-        if (rows.length > 1) {
+        if (rows.length > 0) {
           handleRemoveRow(activeRowIndex);
         }
       } else if (e.key === 'Escape') {
+        setReplaceIndex(null);
+        setSearchQuery('');
         setActiveSearchRowIndex(null);
         setShowSupplierDropdown(false);
       }
@@ -1512,7 +1570,7 @@ export default function NewPurchase({
           <div style={{ fontWeight: '700', fontSize: '0.9rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Package size={16} style={{ color: '#0284c7' }} /> Inward Line Items ({rows.length})
             <span style={{ fontSize: '0.75rem', fontWeight: '500', color: '#0284c7', background: 'rgba(2, 132, 199, 0.1)', padding: '0.2rem 0.6rem', borderRadius: '4px' }}>
-              ✨ Type any new medicine name to auto-save to Catalog
+              F3 Search · END Payment · Enter to save from Paid
             </span>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -1539,10 +1597,160 @@ export default function NewPurchase({
           </div>
         </div>
 
+        <div style={{position:'relative',padding:'0.8rem 1rem',background:'var(--bg-secondary)'}}>
+          <Search size={16} style={{position:'absolute',top:'50%',transform:'translateY(-50%)',left:30,color:'#0f766e'}}/>
+          <input ref={searchRef} type="text" aria-label="Search purchase medicines"
+            placeholder={rows.length ? 'Next medicine or type END for payment' : 'Search by medicine name, generic name or SKU [F3]'}
+            value={searchQuery} onFocus={()=>setActiveSearchRowIndex(searchIndex)}
+            onChange={e=>{setSearchQuery(e.target.value);setMedDropdownIndex(0);setActiveSearchRowIndex(searchIndex);}}
+            onKeyDown={e=>{
+              if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+              if (e.key==='Backspace' && !searchQuery) {
+                e.preventDefault();
+                if (e.repeat) return;
+                setActiveSearchRowIndex(null);
+                if (replaceIndex !== null) {
+                  packRefs.current[replaceIndex]?.focus();
+                  setReplaceIndex(null);
+                } else if (rows.length) mrpInputRefs.current[rows.length-1]?.focus();
+                else billDateInputRef.current?.focus();
+              } else if (e.key==='ArrowDown' || e.key==='ArrowUp') {
+                e.preventDefault();
+                setActiveSearchRowIndex(searchIndex);
+                setMedDropdownIndex(i=>Math.max(0,Math.min(filteredMedicines.length-1,i+(e.key==='ArrowDown'?1:-1))));
+              } else if (e.key==='Enter') {
+                e.preventDefault();
+                if (!cleanQuery || e.repeat) return;
+                if (endRequested) finishList();
+                else if (filteredMedicines[medDropdownIndex]) handleSelectExistingMedicine(searchIndex, filteredMedicines[medDropdownIndex]);
+                else handleCreateNewMedicineInline(searchIndex,searchQuery);
+              }
+            }}
+            style={{width:'100%',boxSizing:'border-box',padding:'0.7rem 1rem 0.7rem 2.4rem',background:'var(--card-bg)',border:'2px solid var(--border-color)',borderRadius:8,color:'var(--text-primary)',fontWeight:600}}/>
+          {replaceIndex !== null && <small>Replacing line {replaceIndex+1} · Esc to cancel</small>}
+          {activeSearchRowIndex !== null && cleanQuery && (
+          <div
+            ref={searchDropdownRef}
+            style={{
+              position: 'absolute',
+              top: 'calc(100% + 4px)',
+              left: '0.6rem',
+              width: 'min(680px, 95%)',
+              maxWidth: '90vw',
+              background: 'var(--card-bg)',
+              border: '1px solid var(--border-color)',
+              borderRadius: '8px',
+              maxHeight: '340px',
+              overflowY: 'auto',
+              zIndex: 99999,
+              boxShadow: '0 16px 40px rgba(0,0,0,0.45)'
+            }}
+          >
+            {endRequested ? (
+              <button type="button" className="btn btn-secondary" style={{width:'100%'}} onClick={finishList}>
+                End of list · Enter to record payment
+              </button>
+            ) : <>
+            {/* Option to create new if user typed something */}
+            {searchQuery.trim().length > 0 && !medicines.some(m => (m.name || '').toLowerCase() === searchQuery.trim().toLowerCase()) && (
+              <div
+                onClick={() => handleCreateNewMedicineInline(searchIndex, searchQuery)}
+                style={{
+                  padding: '0.7rem 1rem',
+                  borderBottom: '1px solid var(--border-color)',
+                  cursor: 'pointer',
+                  background: 'rgba(2, 132, 199, 0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem'
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = 'rgba(2, 132, 199, 0.15)'}
+                onMouseLeave={e => e.currentTarget.style.background = 'rgba(2, 132, 199, 0.08)'}
+              >
+                <div style={{ width: '32px', height: '32px', borderRadius: '6px', background: 'rgba(2, 132, 199, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7', flexShrink: 0 }}>
+                  <Sparkles size={16} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: '700', color: '#0284c7', fontSize: '0.85rem' }}>
+                    + Catalog New Medicine: "{searchQuery.trim()}"
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                    Click to create a new catalog entry when you save the bill
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {filteredMedicines.map((med, mIdx) => {
+              const latestB = med.batches?.find(b => (b.conversionFactor ?? med.conversionFactor) === med.conversionFactor);
+              const isSelected = mIdx === medDropdownIndex;
+              const totalStock = med.totalStock ?? (med.batches || []).reduce((s, b) => s + (b.currentStock || 0), 0) ?? 0;
+              return (
+                <div
+                  key={med.id}
+                  data-med-dropdown-index={mIdx}
+                  onClick={() => handleSelectExistingMedicine(searchIndex, med)}
+                  onMouseMove={() => {
+                    if (!isPurchaseKeyboardNavRef.current && medDropdownIndex !== mIdx) {
+                      setMedDropdownIndex(mIdx);
+                    }
+                  }}
+                  style={{
+                    padding: '0.7rem 1rem',
+                    borderBottom: '1px solid var(--border-color)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    background: isSelected ? 'rgba(2, 132, 199, 0.15)' : 'transparent',
+                    borderLeft: isSelected ? '4px solid #0284c7' : '4px solid transparent',
+                    transition: 'background 0.1s ease'
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0, paddingRight: '0.8rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontWeight: '700', fontSize: '0.88rem', color: isSelected ? '#0284c7' : 'var(--text-primary)' }}>
+                        {med.name}
+                      </span>
+                      {isSelected && (
+                        <span style={{
+                          background: '#0284c7',
+                          color: '#ffffff',
+                          fontSize: '0.68rem',
+                          padding: '1px 6px',
+                          borderRadius: '4px',
+                          fontWeight: '700'
+                        }}>
+                          ↵ Press Enter
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                      {med.genericName ? `${med.genericName} • ` : ''}Pack: {med.conversionFactor > 1 ? `1*${med.conversionFactor}` : med.unit || '1*10'} {med.gstRate !== undefined ? `• GST: ${med.gstRate}%` : ''}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontWeight: '800', fontSize: '0.82rem', color: totalStock > 0 ? '#10b981' : 'var(--text-muted)' }}>
+                      {totalStock > 0 ? `${totalStock} in stock` : '0 in stock'}
+                    </div>
+                    {latestB && (
+                      <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        MRP: ₹{Number(latestB.mrp || 0).toFixed(2)} {latestB.ptr ? `| PTR: ₹${Number(latestB.ptr).toFixed(2)}` : ''}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            </>}
+          </div>
+          )}
+        </div>
         {/* Responsive Inward Line Items Grid with Guaranteed Width & Zero Truncation */}
         <div style={{
-          overflowX: activeSearchRowIndex !== null && (searchQuery || '').trim().length > 0 ? 'visible' : 'auto',
-          minHeight: activeSearchRowIndex !== null && (searchQuery || '').trim().length > 0 ? '460px' : '140px',
+          overflowX: 'auto',
+          minHeight: '140px',
           position: 'relative'
         }}>
           <table style={{ width: '100%', minWidth: '1280px', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
@@ -1567,6 +1775,7 @@ export default function NewPurchase({
               </tr>
             </thead>
             <tbody>
+              {!rows.length && <tr><td colSpan={14} style={{padding:32,textAlign:'center'}}>Search above to add your first medicine.</td></tr>}
               {rows.map((row, idx) => {
                 const rowCalc = calculateRowTotal(row);
                 const savedBatch = row.savedLine && row.savedLine.itemId === row.itemId &&
@@ -1574,15 +1783,6 @@ export default function NewPurchase({
                 const knownSize = savedBatch?.size ?? medicines.find(m => m.id === row.itemId)?.batches
                   ?.find(b => b.batchNumber.toUpperCase() === row.batchNumber.trim().toUpperCase())?.conversionFactor;
                 const isFocused = activeRowIndex === idx;
-                const cleanQuery = (searchQuery || '').trim().toLowerCase();
-                const filteredMedicines = cleanQuery.length === 0 ? [] : medicines.filter(m => {
-                  if (!m) return false;
-                  const nameMatch = (m.name || '').toLowerCase().includes(cleanQuery);
-                  const skuMatch = Boolean(m.sku && (m.sku || '').toLowerCase().includes(cleanQuery));
-                  const genMatch = Boolean(m.genericName && (m.genericName || '').toLowerCase().includes(cleanQuery));
-                  return nameMatch || skuMatch || genMatch;
-                }).slice(0, 40);
-
                 return (
                   <tr
                     key={row.id}
@@ -1598,275 +1798,11 @@ export default function NewPurchase({
                       {idx + 1}
                     </td>
 
-                    {/* 2. Description Of Goods (Medicine search & input) */}
-                    <td style={{ padding: '0.45rem 0.6rem', position: 'relative', overflow: 'visible' }}>
-                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                        <input
-                          ref={el => { medInputRefs.current[idx] = el; }}
-                          type="text"
-                          placeholder="Type medicine name or select..."
-                          value={activeSearchRowIndex === idx ? searchQuery : row.medicineName}
-                          onFocus={() => {
-                            unchangedMedicine.current = row.medicineName.trim() ? idx : null;
-                            setActiveRowIndex(idx);
-                            const val = row.medicineName || '';
-                            setSearchQuery(val);
-                            if (val.trim().length > 0) {
-                              setActiveSearchRowIndex(idx);
-                              setMedDropdownIndex(0);
-                            } else {
-                              setActiveSearchRowIndex(null);
-                            }
-                          }}
-                          onClick={() => {
-                            setActiveRowIndex(idx);
-                            const val = row.medicineName || '';
-                            if (val.trim().length > 0) {
-                              setActiveSearchRowIndex(idx);
-                              setSearchQuery(val);
-                              setMedDropdownIndex(0);
-                            }
-                          }}
-                          onChange={e => {
-                            unchangedMedicine.current = null;
-                            const val = e.target.value;
-                            setSearchQuery(val);
-                            setMedDropdownIndex(0);
-                            setActiveRowIndex(idx);
-                            if (val.trim().length > 0) {
-                              setActiveSearchRowIndex(idx);
-                            } else {
-                              setActiveSearchRowIndex(null);
-                            }
-                            const exactMatch = medicines.find(m => (m.name || '').toLowerCase() === val.trim().toLowerCase());
-                            if (exactMatch) {
-                              const latestBatch = exactMatch.batches?.find(b => (b.conversionFactor ?? exactMatch.conversionFactor) === exactMatch.conversionFactor);
-                              const existingMrp = latestBatch?.mrp ? String(latestBatch.mrp) : '';
-                              const existingPtr = latestBatch?.ptr ? String(latestBatch.ptr) : '';
-                              const existingPts = latestBatch?.pts ? String(latestBatch.pts) : '';
-                              setRows(prev => {
-                                const updated = [...prev];
-                                updated[idx] = {
-                                  ...updated[idx],
-                                  itemId: exactMatch.id, packEntered: false, ratesEntered: false,
-                                  medicineName: exactMatch.name,
-                                  genericName: exactMatch.genericName || '',
-                                  manufacturer: exactMatch.manufacturer || '',
-                                  mrp: existingMrp,
-                                  purchaseRate: existingPtr,
-                                  pts: existingPts,
-                                  hsnCode: exactMatch.hsnCode || '3004',
-                                  sku: exactMatch.sku,
-                                  pack: exactMatch.conversionFactor > 1 ? `1*${exactMatch.conversionFactor}` : `1*1 (${exactMatch.unit || 'Unit'})`,
-                                  gstRate: String(exactMatch.gstRate ?? 5),
-                                  isNewCatalog: false
-                                };
-                                return updated;
-                              });
-                            } else {
-                              handleRowChange(idx, 'medicineName', val);
-                              handleRowChange(idx, 'isNewCatalog', true);
-                              handleRowChange(idx, 'itemId', '');
-                            }
-                          }}
-                          onKeyDown={e => {
-                            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') unchangedMedicine.current = null;
-                            if (e.key === 'ArrowDown') {
-                              e.preventDefault();
-                              if (activeSearchRowIndex !== idx) {
-                                setActiveSearchRowIndex(idx);
-                              }
-                              isPurchaseKeyboardNavRef.current = true;
-                              if (purchaseKeyboardTimerRef.current) clearTimeout(purchaseKeyboardTimerRef.current);
-                              purchaseKeyboardTimerRef.current = setTimeout(() => {
-                                isPurchaseKeyboardNavRef.current = false;
-                              }, 400);
-
-                              if (filteredMedicines.length > 0) {
-                                setMedDropdownIndex(prev => Math.min(filteredMedicines.length - 1, prev + 1));
-                              }
-                            } else if (e.key === 'ArrowUp') {
-                              e.preventDefault();
-                              if (activeSearchRowIndex !== idx) {
-                                setActiveSearchRowIndex(idx);
-                              }
-                              isPurchaseKeyboardNavRef.current = true;
-                              if (purchaseKeyboardTimerRef.current) clearTimeout(purchaseKeyboardTimerRef.current);
-                              purchaseKeyboardTimerRef.current = setTimeout(() => {
-                                isPurchaseKeyboardNavRef.current = false;
-                              }, 400);
-
-                              if (filteredMedicines.length > 0) {
-                                setMedDropdownIndex(prev => Math.max(0, prev - 1));
-                              }
-                            } else if (e.key === 'Enter') {
-                              e.preventDefault();
-                              // Revisiting an existing line must not replace its prices with catalog defaults.
-                              if (unchangedMedicine.current === idx) {
-                                setActiveSearchRowIndex(null);
-                                packRefs.current[idx]?.focus();
-                              } else if (activeSearchRowIndex === idx && filteredMedicines.length > 0 && medDropdownIndex >= 0 && medDropdownIndex < filteredMedicines.length) {
-                                handleSelectExistingMedicine(idx, filteredMedicines[medDropdownIndex]);
-                              } else if (searchQuery.trim().length > 0) {
-                                handleCreateNewMedicineInline(idx, searchQuery);
-                              } else if (row.medicineName.trim().length > 0) {
-                                setActiveSearchRowIndex(null);
-                                packRefs.current[idx]?.focus();
-                              }
-                            } else if (e.key === 'Escape') {
-                              setActiveSearchRowIndex(null);
-                            }
-                          }}
-                          style={{
-                            width: '100%',
-                            boxSizing: 'border-box',
-                            padding: '0.45rem 0.6rem',
-                            paddingRight: row.isNewCatalog ? '85px' : '0.6rem',
-                            background: 'var(--bg-secondary)',
-                            border: isFocused ? '1px solid #0284c7' : '1px solid var(--border-color)',
-                            borderRadius: '6px',
-                            color: 'var(--text-primary)',
-                            fontWeight: '600',
-                            fontSize: '0.84rem',
-                            outline: 'none'
-                          }}
-                        />
-                        {row.isNewCatalog && row.medicineName && (
-                          <span style={{
-                            position: 'absolute',
-                            right: '6px',
-                            fontSize: '0.65rem',
-                            background: '#0284c7',
-                            color: '#fff',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            fontWeight: '700',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '2px'
-                          }}>
-                            <Sparkles size={10} /> Auto-Save
-                          </span>
-                        )}
-                      </div>
-
-                      {activeSearchRowIndex === idx && (searchQuery || '').trim().length > 0 && (
-                        <div
-                          ref={searchDropdownRef}
-                          style={{
-                            position: 'absolute',
-                            top: 'calc(100% + 4px)',
-                            left: '0.6rem',
-                            width: '520px',
-                            maxWidth: '90vw',
-                            background: 'var(--card-bg)',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: '8px',
-                            maxHeight: '340px',
-                            overflowY: 'auto',
-                            zIndex: 99999,
-                            boxShadow: '0 16px 40px rgba(0,0,0,0.45)'
-                          }}
-                        >
-                          {/* Option to create new if user typed something */}
-                          {searchQuery.trim().length > 0 && !medicines.some(m => (m.name || '').toLowerCase() === searchQuery.trim().toLowerCase()) && (
-                            <div
-                              onClick={() => handleCreateNewMedicineInline(idx, searchQuery)}
-                              style={{
-                                padding: '0.7rem 1rem',
-                                borderBottom: '1px solid var(--border-color)',
-                                cursor: 'pointer',
-                                background: 'rgba(2, 132, 199, 0.08)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '0.75rem'
-                              }}
-                              onMouseEnter={e => e.currentTarget.style.background = 'rgba(2, 132, 199, 0.15)'}
-                              onMouseLeave={e => e.currentTarget.style.background = 'rgba(2, 132, 199, 0.08)'}
-                            >
-                              <div style={{ width: '32px', height: '32px', borderRadius: '6px', background: 'rgba(2, 132, 199, 0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0284c7', flexShrink: 0 }}>
-                                <Sparkles size={16} />
-                              </div>
-                              <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: '700', color: '#0284c7', fontSize: '0.85rem' }}>
-                                  + Catalog New Medicine: "{searchQuery.trim()}"
-                                </div>
-                                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
-                                  Press Enter or click to auto-save to Medicine Master upon bill save
-                                </div>
-                              </div>
-                            </div>
-                          )}
-
-                          {filteredMedicines.map((med, mIdx) => {
-                            const latestB = med.batches?.find(b => (b.conversionFactor ?? med.conversionFactor) === med.conversionFactor);
-                            const isSelected = mIdx === medDropdownIndex;
-                            const totalStock = med.totalStock ?? (med.batches || []).reduce((s, b) => s + (b.currentStock || 0), 0) ?? 0;
-                            return (
-                              <div
-                                key={med.id}
-                                data-med-dropdown-index={mIdx}
-                                onClick={() => handleSelectExistingMedicine(idx, med)}
-                                onMouseMove={() => {
-                                  if (!isPurchaseKeyboardNavRef.current && medDropdownIndex !== mIdx) {
-                                    setMedDropdownIndex(mIdx);
-                                  }
-                                }}
-                                style={{
-                                  padding: '0.7rem 1rem',
-                                  borderBottom: '1px solid var(--border-color)',
-                                  cursor: 'pointer',
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  background: isSelected ? 'rgba(2, 132, 199, 0.15)' : 'transparent',
-                                  borderLeft: isSelected ? '4px solid #0284c7' : '4px solid transparent',
-                                  transition: 'background 0.1s ease'
-                                }}
-                              >
-                                <div style={{ flex: 1, minWidth: 0, paddingRight: '0.8rem' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <span style={{ fontWeight: '700', fontSize: '0.88rem', color: isSelected ? '#0284c7' : 'var(--text-primary)' }}>
-                                      {med.name}
-                                    </span>
-                                    {isSelected && (
-                                      <span style={{
-                                        background: '#0284c7',
-                                        color: '#ffffff',
-                                        fontSize: '0.68rem',
-                                        padding: '1px 6px',
-                                        borderRadius: '4px',
-                                        fontWeight: '700'
-                                      }}>
-                                        ↵ Press Enter
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                    {med.genericName ? `${med.genericName} • ` : ''}Pack: {med.conversionFactor > 1 ? `1*${med.conversionFactor}` : med.unit || '1*10'} {med.gstRate !== undefined ? `• GST: ${med.gstRate}%` : ''}
-                                  </div>
-                                </div>
-                                <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                                  <div style={{ fontWeight: '800', fontSize: '0.82rem', color: totalStock > 0 ? '#10b981' : 'var(--text-muted)' }}>
-                                    {totalStock > 0 ? `${totalStock} in stock` : '0 in stock'}
-                                  </div>
-                                  {latestB && (
-                                    <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                      MRP: ₹{Number(latestB.mrp || 0).toFixed(2)} {latestB.ptr ? `| PTR: ₹${Number(latestB.ptr).toFixed(2)}` : ''}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-
-                          {filteredMedicines.length === 0 && searchQuery.trim().length === 0 && (
-                            <div style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                              No medicines in catalog yet. Type a medicine name to create one!
-                            </div>
-                          )}
-                        </div>
-                      )}
+                    <td style={{padding:'0.45rem'}}>
+                      <button type="button" onClick={()=>editMedicine(idx)} title="Change medicine"
+                        style={{background:'none',border:0,color:'var(--text-primary)',fontWeight:700,textAlign:'left',cursor:'pointer'}}>
+                        {row.medicineName} {row.isNewCatalog && <small>· New</small>}
+                      </button>
                     </td>
 
                     {/* 3. Pack (1*10, 1*15, 1*4, 1*5, 1*1) */}
@@ -2028,7 +1964,6 @@ export default function NewPurchase({
                       <input
                         ref={el => { qtyInputRefs.current[idx] = el; }}
                         type="text"
-                        placeholder="e.g. 20"
                         value={row.quantity}
                         onFocus={e => {
                           setActiveRowIndex(idx);
@@ -2058,7 +1993,6 @@ export default function NewPurchase({
                       <input
                         ref={el => { freeInputRefs.current[idx] = el; }}
                         type="text"
-                        placeholder="0"
                         value={row.freeQuantity}
                         onFocus={e => {
                           setActiveRowIndex(idx);
@@ -2199,8 +2133,8 @@ export default function NewPurchase({
                               handleAddRow();
                             } else {
                               setActiveRowIndex(idx + 1);
-                              medInputRefs.current[idx + 1]?.focus();
-                              medInputRefs.current[idx + 1]?.select();
+                              packRefs.current[idx + 1]?.focus();
+                              packRefs.current[idx + 1]?.select();
                             }
                           }
                         }}
@@ -2241,7 +2175,7 @@ export default function NewPurchase({
 
                     {/* Delete Action */}
                     <td style={{ padding: '0.45rem 0.3rem', textAlign: 'center' }}>
-                      {rows.length > 1 && (
+                      {rows.length > 0 && (
                         <button
                           onClick={() => handleRemoveRow(idx)}
                           style={{ background: 'none', border: 'none', color: 'var(--accent-red)', cursor: 'pointer', padding: '2px' }}
@@ -2262,7 +2196,7 @@ export default function NewPurchase({
       {/* Split Bottom HUD (Inspection HUD + Financial Breakdown) */}
       <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '1.2rem', alignItems: 'stretch' }}>
         
-        {/* Left Bottom HUD: Active Selected Line Item Details */}
+        {!activeRow ? <div/> : (
         <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.2rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.8rem' }}>
@@ -2415,6 +2349,7 @@ export default function NewPurchase({
           </div>
         </div>
 
+        )}
         {/* Right Bottom HUD: Financial Breakdown (Photo 2 Right Pane) */}
         <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '1.2rem' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: '700', color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.8rem' }}>
@@ -2487,14 +2422,14 @@ export default function NewPurchase({
 
             <div>
               <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>
-                PAID AMOUNT (₹) :
+                PAID AMOUNT (₹) · Enter to save
               </label>
               <input
                 type="number"
                 step="0.01"
-                placeholder="0.00"
+                placeholder="Amount paid"
                 ref={paidRef}
-                value={paidAmount === '0' ? '' : paidAmount}
+                value={paidAmount} min="0" aria-label="Amount paid"
                 onFocus={e => e.target.select()}
                 onClick={e => (e.target as HTMLInputElement).select()}
                 onChange={e => setPaidAmount(e.target.value)}
