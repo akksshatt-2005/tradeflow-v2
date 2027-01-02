@@ -139,6 +139,32 @@ export default function Parties() {
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
+  const statementRef = React.useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!showStatementModal || showPaymentModal) return;
+    function dismissStatement(event: KeyboardEvent) {
+      if (event.key !== 'Escape' && event.key !== 'Backspace') return;
+      if (event.defaultPrevented || event.isComposing || event.repeat ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      const statement = statementRef.current;
+      if (!statement?.getClientRects().length) return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        if (target.closest('[role="dialog"], dialog') && !statement.contains(target)) return;
+        if (event.key === 'Backspace') {
+          if (target instanceof HTMLInputElement) {
+            if (target.value || target.validity.badInput || !statement.contains(target)) return;
+          } else if (target.isContentEditable || target.matches('textarea, select')) return;
+        }
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setShowStatementModal(false);
+    }
+    window.addEventListener('keydown', dismissStatement, true);
+    return () => window.removeEventListener('keydown', dismissStatement, true);
+  }, [showStatementModal, showPaymentModal]);
+
   const handleOpenRecordPayment = async (party: PartyLedger) => {
     setPaymentParty(party);
     const defaultType = party.type === 'supplier' ? 'PAYMENT_OUT' : 'PAYMENT_IN';
@@ -2164,10 +2190,9 @@ export default function Parties() {
           </div>
         );
         return (
-          <div className="statement-overlay"
-            onKeyDown={e => { if (e.key === 'Escape') setShowStatementModal(false); }}>
-            <section className="party-statement" role="dialog" aria-modal="true" aria-labelledby="statement-title">
-              <button autoFocus className="st-close" aria-label="Close statement" onClick={() => setShowStatementModal(false)}><X size={18}/></button>
+          <div className="statement-overlay">
+            <section ref={statementRef} className="party-statement" role="dialog" aria-modal="true" aria-labelledby="statement-title">
+              <button autoFocus className="st-close" aria-label="Close statement" aria-keyshortcuts="Escape Backspace" title="Close statement (Esc or Backspace)" onClick={() => setShowStatementModal(false)}><X size={18}/></button>
               <div className="st-kind">{supplier ? 'Supplier' : 'Customer'} statement</div>
               <h2 id="statement-title">{party.name}</h2>
               <div className="st-meta">

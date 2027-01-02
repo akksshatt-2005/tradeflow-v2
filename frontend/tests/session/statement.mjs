@@ -34,4 +34,26 @@ try {
   await dialog.getByText('Refresh').click();
   assert.ok(await dialog.getByLabel('From date').inputValue());
   assert.match(await dialog.innerText(),/1 bill\b/);
+  await dialog.getByLabel('From date').focus();
+  await p.keyboard.press('Backspace');
+  assert.equal(await dialog.count(),1);
+  await p.setViewportSize({width:390,height:420});
+  await dialog.evaluate(el => { el.scrollTop=el.scrollHeight; });
+  await p.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  const open=p.getByRole('button',{name:'Statement',exact:true});
+  await open.click();
+  await dialog.getByText('T001309').waitFor();
+  await dialog.getByLabel('To date').focus();
+  await p.keyboard.press('Backspace');
+  await dialog.waitFor({state:'hidden'});
+  await open.click();
+  await dialog.getByText('T001309').click();
+  await p.keyboard.press('Backspace');
+  await dialog.waitFor({state:'hidden'});
+  await open.click();
+  await dialog.getByText('Record payment').click();
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Backspace');
+  assert.equal(await dialog.count(),2);
 } finally {await browser.close()}
