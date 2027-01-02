@@ -1,3 +1,4 @@
+import { BatchPicker } from '../components/BatchPicker';
 import React, { useState, useEffect } from 'react';
 import { useAuth, Company } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -332,13 +333,10 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
     }
   };
 
-  useEffect(() => {
-    if (selectedSuppBatchId && document.activeElement === document.body)
-      document.querySelector<HTMLElement>('[data-batch][aria-pressed="true"]')?.focus();
-  }, [selectedSuppBatchId]);
-
+  const supplierBatchRef = React.useRef<HTMLInputElement>(null);
+  const supplierQtyRef = React.useRef<HTMLInputElement>(null);
   const handleSelectSuppMed = async (initialMed: MedicineItem) => {
-    setSelectedSuppMed(initialMed);
+
     setSuppReturnSearch('');
 
     let med = initialMed;
@@ -349,14 +347,15 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
         });
         if (detailRes.item) {
           med = detailRes.item;
-          setSelectedSuppMed(detailRes.item);
+
         }
       }
     } catch (e) {
       console.warn('Using cached med batches:', e);
     }
 
-    if (med.batches && med.batches.length > 0) {
+    setSelectedSuppMed(med);
+    if (med.batches && med.batches.length === 1) {
       setSelectedSuppBatchId(med.batches[0].id);
       const b = med.batches[0];
       setTempSuppRate(Number(b.ptr) || Number(b.pts) || Number(b.mrp));
@@ -366,6 +365,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
     }
     setTempSuppStrips(1);
     setTempSuppLoose(0);
+    requestAnimationFrame(()=> (med.batches?.length === 1 ? supplierQtyRef : supplierBatchRef).current?.focus());
   };
 
   const handleAddSuppReturnItem = () => {
@@ -1566,47 +1566,14 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '0.3rem' }}>
                       CHOOSE BATCH TO RETURN :
                     </label>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                      {selectedSuppMed.batches?.map(b => {
-                        const isSel = selectedSuppBatchId === b.id;
-                        return (
-                          <div
-                            key={b.id}
-                            data-batch="" data-key-step="" tabIndex={isSel ? 0 : -1}
-                            role="button" aria-pressed={isSel}
-                            onClick={() => {
-                              setSelectedSuppBatchId(b.id);
-                              setTempSuppRate(Number(b.ptr) || Number(b.pts) || Number(b.mrp));
-                            }}
-                            style={{
-                              padding: '6px 10px',
-                              border: isSel ? '2px solid #4f46e5' : '1px solid #cbd5e1',
-                              borderRadius: '6px',
-                              background: isSel ? '#eef2ff' : '#ffffff',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              fontSize: '0.82rem'
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <input type="radio" checked={isSel} onChange={() => {}} style={{ accentColor: '#4f46e5' }} />
-                              <strong style={{ fontFamily: 'monospace' }}>{b.batchNumber}</strong>
-                              <span style={{ color: '#64748b', fontSize: '0.75rem' }}>
-                                Exp: {new Date(b.expiryDate).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })}
-                              </span>
-                            </div>
-                            <div>
-                              <span style={{ color: '#16a34a', fontWeight: 700 }}>
-                                Stock: {b.currentStock} units ({Math.floor(b.currentStock / (b.conversionFactor || selectedSuppMed.conversionFactor || 1))} Strips)
-                              </span>
-                              <span style={{ color: '#64748b', marginLeft: '10px' }}>PTR: ₹{Number(b.ptr || b.pts || b.mrp).toFixed(2)}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <BatchPicker batches={selectedSuppMed.batches || []} value={selectedSuppBatchId}
+                      factor={selectedSuppMed.conversionFactor} inputRef={supplierBatchRef}
+                      onCancel={()=>{setSelectedSuppMed(null);setSelectedSuppBatchId('');}}
+                      onPick={b=>{
+                        setSelectedSuppBatchId(b.id);
+                        setTempSuppRate(Number(b.ptr) || Number(b.pts) || Number(b.mrp));
+                        requestAnimationFrame(()=>supplierQtyRef.current?.focus());
+                      }}/>
                   </div>
 
                   {/* Qty & Rate Inputs */}
@@ -1619,7 +1586,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                         <input
                           type="number"
                           min="0"
-                          value={tempSuppStrips || ''} placeholder="0"
+                          ref={supplierQtyRef} value={tempSuppStrips || ''} placeholder="0"
                           onFocus={e => e.target.select()}
                           onChange={e => setTempSuppStrips(Math.max(0, parseInt(e.target.value) || 0))}
                           style={{ width: '100%', padding: '0.5rem', background: '#fff', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontWeight: 800, textAlign: 'center' }}

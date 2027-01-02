@@ -1,3 +1,4 @@
+import { BatchPicker, expired } from '../components/BatchPicker';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -189,6 +190,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   const [notes, setNotes] = useState('');
 
   // Invoice Items
+  const savedUnits = useRef(new Map<string, number>());
   const [invoiceItems, setInvoiceItems] = useState<SaleLineItem[]>([]);
   const [medicineSearch, setMedicineSearch] = useState('');
   const [showMedicineDropdown, setShowMedicineDropdown] = useState(false);
@@ -397,6 +399,10 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 totalAmount: Math.round(lineTotal * 100) / 100
               };
             });
+            savedUnits.current.clear();
+            for (const line of mappedItems) {
+              savedUnits.current.set(line.batchId, (savedUnits.current.get(line.batchId) ?? 0) + line.quantity + line.freeQuantity);
+            }
             setInvoiceItems(mappedItems);
           }
         }
@@ -463,6 +469,10 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       return;
     }
 
+    if (availableBatches.every(b => expired(b.expiryDate))) {
+      setError('No unexpired batch available for ' + item.name);
+      return;
+    }
     const batch = availableBatches.length === 1 ? availableBatches[0] : null;
     const factor = batch?.conversionFactor || item.conversionFactor || 1;
     const gstRate = isGstBill ? Number(item.gstRate ?? 5) : 0;
@@ -603,7 +613,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   const numericPaid = Number(paidAmount);
   const paidRef = useRef<HTMLInputElement>(null);
   const looseRefs = useRef<Record<number, HTMLInputElement | null>>({});
-  const batchRefs = useRef<Record<number, HTMLSelectElement | null>>({});
+  const batchRefs = useRef<Record<number, HTMLInputElement | null>>({});
   const [finished, setFinished] = useState(false);
   const [draftOpen, setDraftOpen] = useState(true);
   const draftFocus = useRef(false);
@@ -630,6 +640,17 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   };
 
   const reviewLines = () => {
+    const remaining = new Map(savedUnits.current);
+    const invalid = invoiceItems.find(line => {
+      if (!line.batchId || !expired(line.expiryDate)) return false;
+      const left = (remaining.get(line.batchId) ?? 0) - line.quantity - line.freeQuantity;
+      remaining.set(line.batchId, left);
+      return left < 0;
+    });
+    if (invalid) {
+      setError('Expired batch ' + invalid.batchNumber + ' cannot be sold. Choose an unexpired batch.');
+      return false;
+    }
     const index = invoiceItems.findIndex(line => !line.batchId || !Number.isSafeInteger(line.quantity) || line.quantity <= 0);
     if (index < 0) return true;
     setError('Select a batch and enter strips or loose tablets for ' + invoiceItems[index].medicineName + '.');
@@ -1856,24 +1877,13 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                       {/* Batch Selection */}
                       <td style={{ padding: '0.6rem 0.7rem' }}>
                         {batches.length > 1 ? (
-                          <select
-                            ref={el => { batchRefs.current[idx] = el; }}
-                            aria-label={`Batch ${idx + 1}`}
-                            value={item.batchId}
-                            onKeyDown={e => {
-                              if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return;
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                if (item.batchId) stripsInputRefs.current[idx]?.focus();
-                              } else if (e.key === 'Backspace' && !item.batchId && !item.quantity) {
-                                e.preventDefault();
-                                if (e.repeat) return;
-                                backFromLine(idx);
-                              }
+                          <BatchPicker sale batches={batches} value={item.batchId} factor={item.conversionFactor}
+                            label={`Batch ${idx + 1}`} inputRef={el=>{batchRefs.current[idx]=el;}}
+                            onCancel={()=>{
+                              if (!item.batchId) {removeLineItem(idx);openDraft();}
+                              else stripsInputRefs.current[idx]?.focus();
                             }}
-                            onChange={e => {
-                              const b = batches.find(x => x.id === e.target.value);
-                              if (b) {
+                            onPick={b=>{
                                 const bFactor = b.conversionFactor || medicine?.conversionFactor || 1;
                                 updateLineItem(idx, {
                                   batchId: b.id,
@@ -1885,40 +1895,8 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                                   mrp: Number(b.mrp),
                                   unitPrice: Number(b.mrp) || Number(b.pts) || 0
                                 });
-                              }
-                            }}
-                            title="Choose the batch being sold."
-                            style={{
-                              width: '100%',
-                              boxSizing: 'border-box',
-                              padding: '0.4rem 0.5rem',
-                              background: 'var(--bg-secondary)',
-                              border: '1.5px solid var(--brand-teal)',
-                              borderRadius: '6px',
-                              color: 'var(--text-primary)',
-                              fontSize: '0.82rem',
-                              fontWeight: '600',
-                              cursor: 'pointer',
-                              outline: 'none',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            <option value="" disabled>Choose batch</option>
-                            {batches.map(b => {
-                              const factor = b.conversionFactor || medicine?.conversionFactor || 1;
-                              const strips = factor > 1 ? Math.floor(b.currentStock / factor) : b.currentStock;
-                              const loose = factor > 1 ? b.currentStock % factor : 0;
-                              const stockStr = factor > 1
-                                ? `${strips} Str${loose > 0 ? ` + ${loose}T` : ''} (${b.currentStock} units)`
-                                : `${b.currentStock} units`;
-
-                              return (
-                                <option key={b.id} value={b.id}>
-                                  {b.batchNumber}{factor > 1 ? ` (1*${factor})` : ''} — Stock: {stockStr} | Exp: {formatDateLabel(b.expiryDate)}
-                                </option>
-                              );
-                            })}
-                          </select>
+                                stripsInputRefs.current[idx]?.focus();
+                            }}/>
                         ) : (
                           <div style={{
                             display: 'inline-flex',
@@ -1940,6 +1918,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                             </span>
                           </div>
                         )}
+                        {item.batchId && item.currentStock <= 0 && <small style={{display:'block',color:'#b45309'}}>⚠ No available stock</small>}
                       </td>
 
                       {/* STRI (Full Strips) */}

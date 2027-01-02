@@ -1,3 +1,4 @@
+import { BatchPicker } from '../components/BatchPicker';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -294,8 +295,10 @@ export default function CreditNotes() {
     setTempGstRate(5);
   };
 
+  const pickerBatchRef = React.useRef<HTMLInputElement>(null);
+  const pickerQtyRef = React.useRef<HTMLInputElement>(null);
   const handleSelectMedForPicker = async (med: MedicineItem) => {
-    setSelectedMedToAdd(med);
+
     setItemSearchQuery('');
 
     // Fetch full batch details
@@ -306,7 +309,7 @@ export default function CreditNotes() {
       const fullMed = res.item || med;
       setSelectedMedToAdd(fullMed);
 
-      if (fullMed.batches && fullMed.batches.length > 0) {
+      if (fullMed.batches && fullMed.batches.length === 1) {
         const firstB = fullMed.batches[0];
         setSelectedBatchId(firstB.id);
         const rate = Number(firstB.ptr) || Number(firstB.mrp) || 0;
@@ -315,11 +318,14 @@ export default function CreditNotes() {
         setSelectedBatchId('');
         setTempRate(0);
       }
+      requestAnimationFrame(()=> (fullMed.batches?.length === 1 ? pickerQtyRef : pickerBatchRef).current?.focus());
       setTempGstRate(Number(fullMed.gstRate || 5));
       setTempStrips(1);
       setTempLoose(0);
     } catch (e) {
-      console.warn('Failed to load full item batches', e);
+      setSelectedMedToAdd(med);
+      requestAnimationFrame(()=>pickerBatchRef.current?.focus());
+      return;
     }
   };
 
@@ -1004,44 +1010,13 @@ export default function CreditNotes() {
                         <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 700, color: '#475569', marginBottom: '2px' }}>
                           Batch *
                         </label>
-                        <select
-                          autoFocus
-                          value={selectedBatchId}
-                          onChange={e => {
-                            const bId = e.target.value;
-                            setSelectedBatchId(bId);
-                            const foundB = selectedMedToAdd.batches?.find(b => b.id === bId);
-                            if (foundB) {
-                              setTempRate(Number(foundB.ptr) || Number(foundB.mrp) || 0);
-                            }
-                          }}
-                          style={{
-                            width: '100%',
-                            height: '40px',
-                            boxSizing: 'border-box',
-                            padding: '4px 8px',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: '6px',
-                            fontSize: '0.82rem',
-                            fontWeight: 600,
-                            background: '#ffffff'
-                          }}
-                        >
-                          {selectedMedToAdd.batches && selectedMedToAdd.batches.length > 0 ? (
-                            selectedMedToAdd.batches.map(b => {
-                              const expDateFormatted = b.expiryDate
-                                ? new Date(b.expiryDate).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-                                : 'N/A';
-                              return (
-                                <option key={b.id} value={b.id}>
-                                  Batch: {b.batchNumber} • 1×{b.conversionFactor || selectedMedToAdd.conversionFactor} • Exp: {expDateFormatted} • Stk: {b.currentStock}
-                                </option>
-                              );
-                            })
-                          ) : (
-                            <option value="">No stock batches</option>
-                          )}
-                        </select>
+                        <BatchPicker batches={selectedMedToAdd.batches || []} value={selectedBatchId}
+                          factor={selectedMedToAdd.conversionFactor} inputRef={pickerBatchRef}
+                          onCancel={resetMedicinePicker} onPick={b=>{
+                            setSelectedBatchId(b.id);
+                            setTempRate(Number(b.ptr) || Number(b.mrp) || 0);
+                            pickerQtyRef.current?.focus();
+                          }}/>
                       </div>
 
                       <div>
@@ -1051,7 +1026,7 @@ export default function CreditNotes() {
                         <input
                           type="number"
                           min="0"
-                          value={tempStrips || ''} placeholder="0"
+                          ref={pickerQtyRef} value={tempStrips || ''} placeholder="0"
                           onChange={e => setTempStrips(parseInt(e.target.value) || 0)}
                           style={{ width: '100%', padding: '0.5rem', border: '1px solid #cbd5e1', borderRadius: '6px', textAlign: 'center', fontWeight: 700 }}
                         />

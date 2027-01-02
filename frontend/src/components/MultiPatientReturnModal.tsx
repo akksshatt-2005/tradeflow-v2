@@ -1,3 +1,4 @@
+import { BatchPicker } from './BatchPicker';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -120,7 +121,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
 
   const patientRef = React.useRef<HTMLInputElement>(null);
   const stripsRef = React.useRef<HTMLInputElement>(null);
-  const batchRef = React.useRef<HTMLDivElement>(null);
+  const batchRef = React.useRef<HTMLInputElement>(null);
   const selecting = React.useRef(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const pendingSearch = React.useRef(false);
@@ -238,7 +239,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
     if (request !== selecting.current) return;
     setLoadingDetail(false);
     setSelectedReturnItem(item);
-    if (item.batches && item.batches.length > 0) {
+    if (item.batches && item.batches.length === 1) {
       setSelectedReturnBatch(item.batches[0]);
     } else {
       setSelectedReturnBatch(null);
@@ -1171,73 +1172,13 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                         No batches found. Please create a batch in Inventory first.
                       </div>
                     ) : (
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                          gap: '0.5rem'
-                        }}
-                      >
-                        {selectedReturnItem.batches.map((b: any) => {
-                          const isSelected = selectedReturnBatch?.id === b.id;
-                          return (
-                            <div
-                              key={b.id}
-                              ref={isSelected ? batchRef : undefined}
-                              data-batch=""
-                              data-key-step=""
-                              tabIndex={isSelected ? 0 : -1}
-                              role="button"
-                              aria-pressed={isSelected}
-                              onKeyDown={e => {
-                                if (e.key === 'Backspace') {
-                                  e.preventDefault();
-                                  resetPicker();
-                                }
-                              }}
-                              onClick={() => { setSelectedReturnBatch(b); setCurrentItemRefund(''); }}
-                              style={{
-                                padding: '0.6rem',
-                                borderRadius: '8px',
-                                border: isSelected
-                                  ? '2px solid var(--brand-teal, #0f766e)'
-                                  : '1px solid var(--border-color, #cbd5e1)',
-                                background: isSelected
-                                  ? 'rgba(20, 184, 166, 0.12)'
-                                  : 'var(--card-bg, #ffffff)',
-                                cursor: 'pointer',
-                                fontSize: '0.8rem'
-                              }}
-                            >
-                              <div
-                                style={{
-                                  fontWeight: '700',
-                                  color: isSelected
-                                    ? 'var(--brand-teal, #0f766e)'
-                                    : 'var(--text-primary, #0f172a)'
-                                }}
-                              >
-                                Batch: {b.batchNumber} • 1×{b.conversionFactor || selectedReturnItem.conversionFactor}
-                              </div>
-                              <div
-                                style={{
-                                  color: 'var(--text-secondary, #64748b)',
-                                  fontSize: '0.75rem',
-                                  marginTop: '0.15rem'
-                                }}
-                              >
-                                MRP: <strong>₹{Number(b.mrp || 0).toFixed(2)}</strong> • Exp:{' '}
-                                {b.expiryDate
-                                  ? new Date(b.expiryDate).toLocaleDateString('en-IN', {
-                                      month: 'short',
-                                      year: '2-digit'
-                                    })
-                                  : 'N/A'}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                      <BatchPicker batches={selectedReturnItem.batches} value={selectedReturnBatch?.id || ''}
+                        factor={selectedReturnItem.conversionFactor} inputRef={batchRef}
+                        onCancel={()=>resetPicker()} onPick={b=>{
+                          setSelectedReturnBatch(b);
+                          setCurrentItemRefund('');
+                          requestAnimationFrame(()=>stripsRef.current?.focus());
+                        }}/>
                     )}
                   </div>
 

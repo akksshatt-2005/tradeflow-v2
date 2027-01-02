@@ -18,7 +18,7 @@ try {
     export default function App() {return React.createElement(MultiPatientReturnModal,{isOpen:true})}
   `);
   await mock('api/client.ts', `
-    const batch={id:'b',batchNumber:'B',mrp:189.20,conversionFactor:10};
+    const batch={id:'b',batchNumber:'B',currentStock:10,expiryDate:'2030-10-01',mrp:189.20,conversionFactor:10};
     const item={name:'Sample',sku:'test',id:'a',conversionFactor:10,batches:[batch]};
     export const api={get:async()=>({items:[item,{...item,id:'c',name:'Second',batches:[batch,{...batch,id:'d',batchNumber:'D'}]}]}),
       post:async(url,payload)=>{window.payload=payload;return {}}};
@@ -36,18 +36,19 @@ try {
   await focus(2);
   await p.keyboard.type('Sample'); // Enter before the debounced response arrives
   await key('Enter');
-  await p.locator('[data-batch]').waitFor();
-  await focus(2);
-  assert.equal(await inputs.nth(2).inputValue(),'');
+  await p.locator('[data-batch-input]').waitFor();
+  await p.waitForFunction(()=>document.activeElement===document.querySelectorAll('.modal-card input')[3]);
+  await focus(3);
+  assert.equal(await inputs.nth(3).inputValue(),'');
   const submit = p.getByRole('button',{name:/Submit Return/});
   assert.ok(await submit.isDisabled());
   await key('Enter');
   await p.keyboard.type('3');
-  assert.equal(await inputs.nth(5).getAttribute('placeholder'),'₹56.76');
+  assert.equal(await inputs.nth(6).getAttribute('placeholder'),'₹56.76');
+  await key('Backspace');
+  await focus(4);
   await key('Backspace');
   await focus(3);
-  await key('Backspace');
-  await focus(2);
   await key('Enter');
   await p.keyboard.type('3');
   for(let i=0;i<4;i++) await key('Enter');
@@ -57,11 +58,12 @@ try {
   await key('ArrowDown');
   await key('ArrowDown');
   await key('Enter');
-  await p.locator('[data-batch]').nth(1).waitFor();
+  await p.locator('[role=option]').nth(1).waitFor();
   await key('ArrowDown');
   await key('Enter');
-  await focus(2);
-  assert.equal(await inputs.nth(2).inputValue(),'');
+  await p.waitForFunction(()=>document.activeElement===document.querySelectorAll('.modal-card input')[3]);
+  await focus(3);
+  assert.equal(await inputs.nth(3).inputValue(),'');
   await p.keyboard.type('2');
   await submit.click();
   const items=await p.evaluate(()=>window.payload.items);

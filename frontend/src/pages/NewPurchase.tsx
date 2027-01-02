@@ -1,3 +1,4 @@
+import { BatchPicker } from '../components/BatchPicker';
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -973,6 +974,7 @@ export default function NewPurchase({
   const navigatePurchase = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (!(e.target instanceof HTMLInputElement) || !['Enter', 'Backspace'].includes(e.key) ||
         showAddMedicineModal || showAddSupplierModal || correctionDialog.current?.open) return;
+    if (e.target.hasAttribute('data-batch-input') && e.key === 'Enter') return;
     const columns = [medInputRefs, packRefs, hsnRefs, batchInputRefs, expMonthInputRefs,
       expYearInputRefs, qtyInputRefs, freeInputRefs, rateInputRefs, discInputRefs, gstInputRefs, mrpInputRefs];
     const fields = [supplierInputRef.current, entryNoRef.current, entryDateRef.current,
@@ -1931,31 +1933,23 @@ export default function NewPurchase({
 
                     {/* 5. Batch (Expanded Width, Monospace, Never Truncated) */}
                     <td style={{ padding: '0.45rem 0.45rem' }}>
-                      <input
-                        ref={el => { batchInputRefs.current[idx] = el; }}
-                        type="text"
-                        placeholder="BATCH NO"
-                        value={row.batchNumber}
-                        onFocus={e => {
-                          setActiveRowIndex(idx);
-                          e.target.select();
+                      <BatchPicker batches={medicines.find(m=>m.id===row.itemId)?.batches ?? []}
+                        value={row.batchNumber} factor={rowCalc.factor} inputRef={el=>{batchInputRefs.current[idx]=el;}}
+                        onFocus={()=>setActiveRowIndex(idx)}
+                        onType={val=>{
+                          if (val !== row.batchNumber && !editingPurchaseId) {
+                            handleRowChange(idx,'expiryMonth','');
+                            handleRowChange(idx,'expiryYear','');
+                          }
+                          handleRowChange(idx,'batchNumber',val);
                         }}
-                        onChange={e => handleRowChange(idx, 'batchNumber', e.target.value.toUpperCase())}
-                        style={{
-                          width: '100%',
-                          boxSizing: 'border-box',
-                          padding: '0.4rem 0.55rem',
-                          background: 'var(--bg-secondary)',
-                          border: '1px solid var(--border-color)',
-                          borderRadius: '6px',
-                          color: 'var(--text-primary)',
-                          fontWeight: '700',
-                          fontFamily: 'monospace',
-                          letterSpacing: '0.02em',
-                          fontSize: '0.85rem',
-                          outline: 'none'
+                        onPick={b=>{
+                          handleRowChange(idx,'batchNumber',b.batchNumber);
+                          handleRowChange(idx,'expiryMonth',b.expiryDate.slice(5,7));
+                          handleRowChange(idx,'expiryYear',b.expiryDate.slice(2,4));
+                          expMonthInputRefs.current[idx]?.focus();
                         }}
-                      />
+                        onCancel={()=>expMonthInputRefs.current[idx]?.focus()}/>
                     </td>
 
                     {/* 6. Exp. (MM/YY) */}

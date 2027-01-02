@@ -12,7 +12,7 @@ try {
   });
   const mock = (path, body) => p.route('**/src/'+path+'*', route => route.fulfill({contentType:'application/javascript',body}));
   await mock('context/AuthContext.tsx', 'export const useAuth=()=>({activeCompany:{id:"test"}})');
-  await mock('api/client.ts', 'export const api={get:async()=>({items:[{name:"Sample",id:"a",conversionFactor:10,batches:[]}],parties:[{name:"Vendor",id:"1"}]})}');
+  await mock('api/client.ts', 'export const api={get:async()=>({items:[{name:"Sample",id:"a",conversionFactor:10,batches:[{id:"b",batchNumber:"LOT-1",currentStock:20,expiryDate:"2030-05-31",mrp:50,ptr:40}]}],parties:[{name:"Vendor",id:"1"}]})}');
   await p.goto(process.argv[2] || 'http://127.0.0.1:4197');
   const party = p.getByPlaceholder(/Type party/);
   await party.waitFor({timeout:5000});
@@ -38,6 +38,16 @@ try {
   for (let i=1;i<12;i++) {
     await key('Enter');
     await focus(inputs.nth(i));
+    if (i===3) {
+      await key('ArrowDown');
+      await key('Enter');
+      assert.equal(await inputs.nth(i).inputValue(),'LOT-1');
+      assert.equal(await inputs.nth(4).inputValue(),'05');
+      await inputs.nth(i).focus();
+      await p.keyboard.type('NEW-2');
+      assert.equal(await inputs.nth(i).inputValue(),'NEW-2');
+      assert.equal(await inputs.nth(4).inputValue(),'');
+    }
   }
   await p.keyboard.type('50');
   await key('Enter');

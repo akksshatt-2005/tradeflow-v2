@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { saleExpiryGuard } from '../src/utils/saleExpiry.js';
+const batch = {id:'a', expiryDate:new Date('2027-01-31')};
+const midnight = new Date('2027-01-31T18:30:00Z');
+assert.equal(saleExpiryGuard([],new Date(+midnight-1))(batch,1),true);
+assert.equal(saleExpiryGuard([],midnight)(batch,1),false);
+const edit = saleExpiryGuard([{batchId:'a', quantity:8, freeQuantity:2}],midnight);
+assert.equal(edit({...batch,id:'b'},1),false);
+assert.equal(edit(batch,4),true);
+assert.equal(edit(batch,6),true);
+assert.equal(edit(batch,1),false);
+console.log('Sale expiry guard passed');

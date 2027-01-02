@@ -18,7 +18,7 @@ try {
     const item={id:"m",sku:"sku",name:"Demo",unit:"TAB",conversionFactor:10,batches:[batch]};
     window.sales=[];
     export const api={
-      get:async()=>({items:[item,{...item,name:"Other",id:"n",batches:[batch,{...batch,id:"c",batchNumber:"C"}]}],
+      get:async()=>({items:[item,{...item,name:"Other",id:"n",batches:[batch,{...batch,id:"c",batchNumber:"C",expiryDate:"2029-01-31"},{...batch,id:"e",batchNumber:"OLD",expiryDate:"2020-01-01"},{...batch,id:"z",batchNumber:"ZERO",currentStock:0}]}],
         parties:[{name:"Cash Customer",isCash:true},{name:"Test Party",id:"1",phone:"123"}],
         invoice:{invoiceNumber:"TEST"}}),
       post:async(url,bill)=>{window.sales.push(bill);return {invoice:{id:"test"}}}
@@ -80,7 +80,19 @@ try {
   await type('Other');
   await enter();
   await active('Batch 2');
-  await p.getByLabel('Batch 2').selectOption('c');
+  await key('Escape');
+  await focus('Next medicine');
+  await type('Other');
+  await enter();
+  await active('Batch 2');
+  assert.match(await p.locator('[role=option][aria-selected=true]').innerText(),/^C/);
+  await type('old');
+  await enter();
+  await active('Batch 2');
+  await p.getByLabel('Batch 2').fill('');
+  await key('ArrowDown');
+  await key('ArrowUp');
+  await p.getByLabel('Batch 2').fill('c');
   await enter();
   await active('Strips 2');
   await type('2');

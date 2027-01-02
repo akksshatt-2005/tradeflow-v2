@@ -1,3 +1,4 @@
+import { saleExpiryGuard } from '../utils/saleExpiry.js';
 import { failure } from '../utils/logger.js';
 import { salesReport } from './salesReport.js';
 import { deductSaleStock, SaleBatchConflict } from '../utils/saleStock.js';
@@ -527,6 +528,7 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
     const validatedItems: any[] = [];
     const batchUpdates: { batchId: string; qtyDeducted: number; unitPrice: number; itemId: string; batchNumber: string }[] = [];
 
+    const canSell = saleExpiryGuard();
     for (const rawItem of items) {
       if (!rawItem.itemId || (!rawItem.batchId && !rawItem.batchNumber)) {
         res.status(400).json({ error: 'Each line item requires medicine item ID and batch ID or Batch Number' });
@@ -593,6 +595,11 @@ router.post('/', idempotencyMiddleware, requireActiveLicense, async (req: Compan
       }
 
       // Negative stock allowed (Tally Prime / Marg ERP style) for billing when inventory isn't fully entered yet
+      if (!canSell(batch, totalUnitsNeeded)) {
+        res.status(400).json({ error: `Batch ${batch.batchNumber} has expired. Choose an unexpired batch.` });
+        return;
+      }
+
       const lineDiscount = (lineGross * discountPct) / 100;
       const lineTaxable = lineGross - lineDiscount;
 
@@ -944,6 +951,7 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
 
     const validatedItems: any[] = [];
 
+    const canSell = saleExpiryGuard(existingInvoice.items);
     for (const rawItem of items) {
       if (!rawItem.itemId || !rawItem.batchId) {
         res.status(400).json({ error: 'Each line item requires medicine item ID and batch ID' });
@@ -998,6 +1006,11 @@ router.put('/:id', idempotencyMiddleware, async (req: CompanyScopedRequest, res:
         }
         totalUnitsNeeded = qty + freeQty;
         lineGross = qty * unitPrice;
+      }
+
+      if (!canSell(batch, totalUnitsNeeded)) {
+        res.status(400).json({ error: `Batch ${batch.batchNumber} has expired. Choose an unexpired batch.` });
+        return;
       }
 
       const lineDiscount = (lineGross * discountPct) / 100;
