@@ -2148,6 +2148,11 @@ export default function NewPurchase({
                           outline: 'none'
                         }}
                       />
+                      {rowCalc.disc > 0 && (
+                        <small style={{ display: 'block', textAlign: 'center', marginTop: '4px', color: 'var(--text-secondary)' }}>
+                          Discount ₹{rowCalc.disc.toFixed(2)}
+                        </small>
+                      )}
                     </td>
 
                     {/* 11. GST% */}
@@ -2183,6 +2188,11 @@ export default function NewPurchase({
                           outline: 'none'
                         }}
                       />
+                      {rowCalc.gstAmt > 0 && (
+                        <small style={{ display: 'block', textAlign: 'center', marginTop: '4px', color: 'var(--text-secondary)' }}>
+                          GST ₹{rowCalc.gstAmt.toFixed(2)}
+                        </small>
+                      )}
                     </td>
 
                     {/* 12. MRP - Generous Width, Right-Aligned, Never Clipped */}
@@ -2238,6 +2248,11 @@ export default function NewPurchase({
                       whiteSpace: 'nowrap'
                     }}>
                       ₹{rowCalc.gross.toFixed(2)}
+                      {rowCalc.disc > 0 && (
+                        <small style={{ display: 'block', marginTop: '4px', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                          Taxable ₹{rowCalc.taxable.toFixed(2)}
+                        </small>
+                      )}
                     </td>
 
                     {/* Delete Action */}
