@@ -408,7 +408,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       } else {
         // Default to cash customer if available
         const cashParty = partiesRes.parties?.find((p: CustomerParty) => p.isCash);
-        if (cashParty) {
+        if (cashParty && !accountEdited.current) {
           setSelectedCustomer(cashParty);
           setCustomerName(cashParty.name);
         }
@@ -418,10 +418,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       setError('Could not load inventory items. Please check connection.');
     } finally {
       setLoadingInitial(false);
-      // Automatically focus medicine search bar on open for zero-mouse flow
-      setTimeout(() => {
-        medicineInputRef.current?.focus();
-      }, 100);
+      if (editingInvoiceId) medicineInputRef.current?.focus();
     }
   };
 
@@ -636,10 +633,109 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   const changeToReturn = Math.max(0, numericPaid - grandTotal);
   const balanceDue = Math.max(0, grandTotal - numericPaid);
 
+  const nameRef = useRef<HTMLInputElement>(null);
+  const mobileRef = useRef<HTMLInputElement>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
+  const registrationRef = useRef<HTMLInputElement>(null);
+  const movedBack = useRef(false);
+  const accountEdited = useRef(false);
+  const choosingAccount = useRef(false);
+  const [accountIndex, setAccountIndex] = useState(-1);
+  const accountList = useRef<HTMLDivElement>(null);
+  const accountMatches = (customers || [])
+    .filter(c => {
+      if (!c || c.isCash) return false;
+      const q = (customerName || '').trim().toLowerCase();
+      if (!q || q === 'cash customer') return true;
+      const nameMatch = (c.name || '').toLowerCase().includes(q) || (c.mailTo || '').toLowerCase().includes(q);
+      const gstinMatch = Boolean(c.gstin && c.gstin.toLowerCase().includes(q));
+      const phoneMatch = Boolean(c.phone && c.phone.includes(customerName));
+      const stationMatch = Boolean(c.station && c.station.toLowerCase().includes(q));
+      return nameMatch || gstinMatch || phoneMatch || stationMatch;
+    })
+    .slice(0, 15);
+  useEffect(() => {
+    accountList.current?.querySelector('[data-party-index="' + accountIndex + '"]')?.scrollIntoView({block:'nearest'});
+  }, [accountIndex]);
+
+  const fillParty = (c: CustomerParty) => {
+    setSelectedCustomer(c);
+    setCustomerName(c.name);
+    if (!patientName) setPatientName(c.name);
+    if (c.phone) setCustomerPhone(c.phone);
+    if (c.address) setPatientAddress(c.address);
+    if (c.gstin) {
+      handleGstinChange(c.gstin);
+      setIsGstBill(true);
+    } else {
+      setCustomerGstin('');
+      setBuyerState('');
+    }
+    if (c.drugLicenseNo) setBuyerDlNo(c.drugLicenseNo);
+    if (c.defaultDoctorName) setDoctorName(c.defaultDoctorName);
+    if (c.defaultDoctorRegNo) setDoctorRegNo(c.defaultDoctorRegNo);
+  };
+
+  const chooseAccount = (party: CustomerParty | null) => {
+    accountEdited.current = true;
+    if (party) fillParty(party);
+    else {
+      const cash = customers.find(c => c.isCash) || null;
+      setSelectedCustomer(cash);
+      setCustomerName(cash?.name || 'Cash Customer');
+      setCustomerGstin('');
+      setBuyerDlNo('');
+    }
+    choosingAccount.current = true;
+    nameRef.current?.focus();
+    choosingAccount.current = false;
+  };
+
+  const navigateSale = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const fields = [patientInputRef, nameRef, mobileRef, addressRef, doctorInputRef, registrationRef, medicineInputRef];
+    const index = fields.findIndex(field => field.current === e.currentTarget);
+    if (index < 0) return;
+    if (!e.repeat) movedBack.current = false;
+    if (e.key === 'Backspace' && movedBack.current) {
+      e.preventDefault();
+      return;
+    }
+    if (index === 0) {
+      if (e.key === 'Escape') {
+        setShowCustomerDropdown(false);
+        setAccountIndex(-1);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setShowCustomerDropdown(true);
+        setAccountIndex(i => Math.min(accountMatches.length, Math.max(0, i < 0
+          ? (accountMatches.length && customerName !== 'Cash Customer' ? 1 : 0)
+          : i + (e.key === 'ArrowDown' ? 1 : -1))));
+        return;
+      }
+    }
+    if (e.key === 'Backspace' && !e.currentTarget.value && index > 0) {
+      e.preventDefault();
+      if (!e.repeat) {
+        movedBack.current = true;
+        fields[index - 1].current?.focus();
+      }
+    } else if (e.key === 'Enter' && index < fields.length - 1) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (index === 0 && showCustomerDropdown && accountIndex >= 0 && accountIndex <= accountMatches.length) {
+        chooseAccount(accountIndex === 0 ? null : accountMatches[accountIndex - 1]);
+      } else fields[index + 1].current?.focus();
+    }
+  };
+
   // Keyboard Navigation: F1 (Doctor), F2 (Patient/Complete), F3 (Search), Alt+S (Sales)
   // Always invokes handleSaveInvoiceRef.current so billDiscountPct / patientName / paidAmount are NEVER stale.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'F1') {
         e.preventDefault();
         doctorInputRef.current?.focus();
@@ -835,7 +931,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             {editingInvoiceId ? `EDIT SALE INVOICE #${nextInvoiceNo}` : 'SALE ENTRY / POS BILLING TERMINAL'}
           </h1>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Keyboard Shortcuts: <strong>[↑/↓]</strong> Navigate Meds • <strong>[Enter]</strong> Add & Qty • <strong>[F3]</strong> Search • <strong>[F1]</strong> Doctor • <strong>[F2/Ctrl+Enter]</strong> Save • <strong>[Alt+S]</strong> Sales
+            <strong>[Enter]</strong> Next / Select • <strong>[Backspace]</strong> Previous when empty • <strong>[↑/↓]</strong> Party / Meds • <strong>[F3]</strong> Search • <strong>[F1]</strong> Doctor • <strong>[F2/Ctrl+Enter]</strong> Save • <strong>[Alt+S]</strong> Sales
           </div>
         </div>
 
@@ -984,41 +1080,34 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 value={customerName}
                 onChange={e => {
                   const val = e.target.value;
+                  accountEdited.current = true;
+                  setAccountIndex(-1);
                   setCustomerName(val);
                   if (selectedCustomer && selectedCustomer.name !== val && !selectedCustomer.isCash) {
                     setSelectedCustomer(null);
                   }
                   setShowCustomerDropdown(true);
                 }}
-                onFocus={() => setShowCustomerDropdown(true)}
+                autoFocus={!editingInvoiceId}
+                onFocus={e => {
+                  e.currentTarget.select();
+                  setAccountIndex(-1);
+                  setShowCustomerDropdown(true);
+                }}
+                onKeyDown={navigateSale}
                 onBlur={() => {
-                  setTimeout(() => {
-                    setShowCustomerDropdown(false);
-                    const typed = (patientInputRef.current?.value || '').trim();
-                    if (!typed || typed === 'Cash Customer') {
-                      const cashParty = (customers || []).find(c => c.isCash) || null;
-                      if (!selectedCustomer || selectedCustomer.isCash) {
-                        setSelectedCustomer(cashParty);
-                        setCustomerName(cashParty?.name || 'Cash Customer');
-                      }
-                      return;
-                    }
-                    // If typed text doesn't belong to a selected non-cash ledger party, treat it as walk-in patient name
-                    if (!selectedCustomer || selectedCustomer.isCash) {
-                      const matched = (customers || []).find(
-                        c => !c.isCash && c.name.trim().toLowerCase() === typed.toLowerCase()
-                      );
-                      if (matched) {
-                        setSelectedCustomer(matched);
-                        setCustomerName(matched.name);
-                      } else {
-                        const cashParty = (customers || []).find(c => c.isCash) || null;
-                        setSelectedCustomer(cashParty);
-                        setCustomerName(cashParty?.name || 'Cash Customer');
-                        setPatientName(prev => (prev.trim() ? prev : typed));
-                      }
-                    }
-                  }, 180);
+                  setShowCustomerDropdown(false);
+                  if (choosingAccount.current) return;
+                  const typed = customerName.trim();
+                  if (typed === selectedCustomer?.name) return;
+                  const match = customers.find(c => c.name.trim().toLowerCase() === typed.toLowerCase());
+                  if (match && !match.isCash) fillParty(match);
+                  else {
+                    const cash = customers.find(c => c.isCash) || null;
+                    setSelectedCustomer(cash);
+                    setCustomerName(cash?.name || 'Cash Customer');
+                    if (typed && typed !== 'Cash Customer' && !match) setPatientName(prev => prev.trim() ? prev : typed);
+                  }
                 }}
                 style={{
                   width: '100%',
@@ -1093,6 +1182,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             {/* Account / Ledger Master Dropdown */}
             {showCustomerDropdown && (
               <div
+                ref={accountList}
                 onMouseDown={e => e.preventDefault()}
                 style={{
                   position: 'absolute',
@@ -1126,12 +1216,9 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
                 {/* Cash Option Always Available at Top */}
                 <div
+                  data-party-index={0}
                   onClick={() => {
-                    const cashParty = (customers || []).find(c => c.isCash) || null;
-                    setSelectedCustomer(cashParty);
-                    setCustomerName(cashParty?.name || 'Cash Customer');
-                    setCustomerGstin('');
-                    setBuyerDlNo('');
+                    chooseAccount(null);
                     setShowCustomerDropdown(false);
                   }}
                   style={{
@@ -1139,6 +1226,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                     cursor: 'pointer',
                     borderBottom: '1px solid #e2e8f0',
                     fontSize: '0.82rem',
+                    outline: accountIndex === 0 ? '2px solid #0284c7' : undefined,
                     background: customerName === 'Cash Customer' ? '#f0fdf4' : 'transparent',
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -1157,37 +1245,12 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 </div>
 
                 {/* Filtered Master Ledgers */}
-                {(customers || [])
-                  .filter(c => {
-                    if (!c || c.isCash) return false;
-                    const q = (customerName || '').trim().toLowerCase();
-                    if (!q || q === 'cash customer') return true;
-                    const nameMatch = (c.name || '').toLowerCase().includes(q) || (c.mailTo || '').toLowerCase().includes(q);
-                    const gstinMatch = Boolean(c.gstin && c.gstin.toLowerCase().includes(q));
-                    const phoneMatch = Boolean(c.phone && c.phone.includes(customerName));
-                    const stationMatch = Boolean(c.station && c.station.toLowerCase().includes(q));
-                    return nameMatch || gstinMatch || phoneMatch || stationMatch;
-                  })
-                  .slice(0, 15)
-                  .map(c => (
+                {accountMatches.map((c, index) => (
                     <div
                       key={c.id}
+                      data-party-index={index + 1}
                       onClick={() => {
-                        setSelectedCustomer(c);
-                        setCustomerName(c.name);
-                        if (!patientName) setPatientName(c.name);
-                        if (c.phone) setCustomerPhone(c.phone);
-                        if (c.address) setPatientAddress(c.address);
-                        if (c.gstin) {
-                          handleGstinChange(c.gstin);
-                          setIsGstBill(true);
-                        } else {
-                          setCustomerGstin('');
-                          setBuyerState('');
-                        }
-                        if (c.drugLicenseNo) setBuyerDlNo(c.drugLicenseNo);
-                        if (c.defaultDoctorName) setDoctorName(c.defaultDoctorName);
-                        if (c.defaultDoctorRegNo) setDoctorRegNo(c.defaultDoctorRegNo);
+                        chooseAccount(c);
                         setShowCustomerDropdown(false);
                       }}
                       style={{
@@ -1195,6 +1258,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                         cursor: 'pointer',
                         borderBottom: '1px solid var(--border-color, #f1f5f9)',
                         fontSize: '0.82rem',
+                        outline: accountIndex === index + 1 ? '2px solid #0284c7' : undefined,
                         transition: 'background 0.15s ease'
                       }}
                       onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-secondary, #f1f5f9)')}
@@ -1247,7 +1311,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             <input
               type="text"
               placeholder={isB2B ? "Buyer / Contact Person" : "Customer / Patient Name..."}
-              value={patientName}
+              ref={nameRef} onKeyDown={navigateSale} value={patientName}
               onChange={e => setPatientName(e.target.value)}
               style={{
                 width: '100%',
@@ -1271,14 +1335,14 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
               <input
                 type="text"
                 placeholder="Mobile"
-                value={customerPhone}
+                ref={mobileRef} onKeyDown={navigateSale} value={customerPhone}
                 onChange={e => setCustomerPhone(e.target.value)}
                 style={{ width: '105px', padding: '0.55rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)' }}
               />
               <input
                 type="text"
                 placeholder={isB2B ? "Firm Billing Address" : "Patient Address"}
-                value={patientAddress}
+                ref={addressRef} onKeyDown={navigateSale} value={patientAddress}
                 onChange={e => setPatientAddress(e.target.value)}
                 style={{ flex: 1, minWidth: '90px', padding: '0.55rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)' }}
               />
@@ -1294,7 +1358,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
               ref={doctorInputRef}
               type="text"
               placeholder="Dr. Name (Prescribing Doctor)"
-              value={doctorName}
+              onKeyDown={navigateSale} value={doctorName}
               onChange={e => setDoctorName(e.target.value)}
               style={{ width: '100%', padding: '0.55rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', fontWeight: '600' }}
             />
@@ -1308,7 +1372,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             <input
               type="text"
               placeholder="MCI Reg No."
-              value={doctorRegNo}
+              ref={registrationRef} onKeyDown={navigateSale} value={doctorRegNo}
               onChange={e => setDoctorRegNo(e.target.value.toUpperCase())}
               style={{ width: '100%', padding: '0.55rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)' }}
             />
@@ -1482,6 +1546,8 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 setShowMedicineDropdown(true);
               }}
               onKeyDown={e => {
+                if (e.key === 'Backspace') return navigateSale(e);
+                if (e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || (e.repeat && e.key === 'Enter')) return;
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   if (!showMedicineDropdown) {
