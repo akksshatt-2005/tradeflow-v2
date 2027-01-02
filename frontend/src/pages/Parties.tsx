@@ -1310,7 +1310,7 @@ export default function Parties() {
                       value={gstin}
                       onChange={e => handleGstinChange(e.target.value)}
                       onKeyDown={e => {
-                        if (e.key === 'Enter') {
+                        if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                           e.preventDefault();
                           handleGstinLookup();
                         }
@@ -1681,7 +1681,7 @@ export default function Parties() {
                         value={gstin}
                         onChange={e => handleGstinChange(e.target.value)}
                         onKeyDown={e => {
-                          if (e.key === 'Enter') {
+                          if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                             e.preventDefault();
                             handleGstinLookup();
                           }
@@ -2138,7 +2138,7 @@ export default function Parties() {
           PARTY LEDGER STATEMENT MODAL (Purchases, Returns & Payments)
           ======================================================== */}
       {showStatementModal && statementParty && (
-        <div style={{
+        <div role="dialog" aria-modal="true" style={{
           position: 'fixed',
           top: 0,
           left: 0,
@@ -2566,7 +2566,7 @@ export default function Parties() {
           RECORD PAYMENT / RECEIPT VOUCHER MODAL
           ======================================================== */}
       {showPaymentModal && paymentParty && (
-        <div style={{
+        <div role="dialog" aria-modal="true" style={{
           position: 'fixed',
           top: 0,
           left: 0,

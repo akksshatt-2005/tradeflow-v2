@@ -207,6 +207,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
   // Global Navigation Hotkeys (Option A)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.altKey) {
         const k = e.key.toLowerCase();
         if (k === 's') {
@@ -330,6 +331,11 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
       }
     }
   };
+
+  useEffect(() => {
+    if (selectedSuppBatchId && document.activeElement === document.body)
+      document.querySelector<HTMLElement>('[data-batch][aria-pressed="true"]')?.focus();
+  }, [selectedSuppBatchId]);
 
   const handleSelectSuppMed = async (initialMed: MedicineItem) => {
     setSelectedSuppMed(initialMed);
@@ -1502,7 +1508,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                     <input
                       type="text"
                       placeholder="Type brand name to search (e.g. AURDEP, AUGMENTIN, PAN D)..."
-                      value={suppReturnSearch}
+                      data-picker="" value={suppReturnSearch}
                       onChange={e => setSuppReturnSearch(e.target.value)}
                       style={{
                         width: '100%',
@@ -1522,7 +1528,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                       {catalogItems.filter(m => m.name.toLowerCase().includes(suppReturnSearch.toLowerCase()) || (m.genericName && m.genericName.toLowerCase().includes(suppReturnSearch.toLowerCase()))).slice(0, 15).map(m => (
                         <div
                           key={m.id}
-                          onClick={() => handleSelectSuppMed(m)}
+                          data-picker-option="" onClick={() => handleSelectSuppMed(m)}
                           style={{ padding: '8px 12px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                           onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
                           onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
@@ -1566,6 +1572,8 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                         return (
                           <div
                             key={b.id}
+                            data-batch="" data-key-step="" tabIndex={isSel ? 0 : -1}
+                            role="button" aria-pressed={isSel}
                             onClick={() => {
                               setSelectedSuppBatchId(b.id);
                               setTempSuppRate(Number(b.ptr) || Number(b.pts) || Number(b.mrp));
@@ -1611,7 +1619,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                         <input
                           type="number"
                           min="0"
-                          value={tempSuppStrips}
+                          value={tempSuppStrips || ''} placeholder="0"
                           onFocus={e => e.target.select()}
                           onChange={e => setTempSuppStrips(Math.max(0, parseInt(e.target.value) || 0))}
                           style={{ width: '100%', padding: '0.5rem', background: '#fff', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontWeight: 800, textAlign: 'center' }}
@@ -1625,7 +1633,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                         <input
                           type="number"
                           min="0"
-                          value={tempSuppLoose}
+                          value={tempSuppLoose || ''} placeholder="0"
                           onFocus={e => e.target.select()}
                           onChange={e => setTempSuppLoose(Math.max(0, parseInt(e.target.value) || 0))}
                           style={{ width: '100%', padding: '0.5rem', background: '#fff', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontWeight: 800, textAlign: 'center' }}
@@ -1640,7 +1648,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
                           type="number"
                           step="0.01"
                           min="0"
-                          value={tempSuppRate}
+                          value={tempSuppRate || ''} placeholder="0"
                           onFocus={e => e.target.select()}
                           onChange={e => setTempSuppRate(parseFloat(e.target.value) || 0)}
                           style={{ width: '100%', padding: '0.5rem', background: '#fff', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontWeight: 800, textAlign: 'right' }}
@@ -1649,7 +1657,7 @@ export default function Dashboard({ onSwitchCompany }: { onSwitchCompany: () => 
 
                       <button
                         type="button"
-                        onClick={handleAddSuppReturnItem}
+                        data-key-step="" onClick={handleAddSuppReturnItem}
                         style={{
                           padding: '0.55rem 1rem',
                           background: '#4f46e5',

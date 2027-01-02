@@ -925,3 +925,10 @@ form[style*="overflow-y: auto"]::-webkit-scrollbar-thumb:hover {
   }
 }
 
+
+/* Keyboard focus remains visible on controls with inline border styles. */
+#root :is(input, select, textarea, button, [data-key-step]):focus-visible,
+#root [data-picker-option][data-highlight] {
+  outline: 2px solid #0284c7 !important;
+  outline-offset: -2px;
+}

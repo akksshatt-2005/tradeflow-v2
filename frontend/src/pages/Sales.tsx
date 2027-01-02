@@ -1891,7 +1891,7 @@ export default function Sales({ initialShowPOS = false }: SalesProps = {}) {
 
       {/* SETTLE BALANCE PAYMENT MODAL */}
       {showPaymentModal && viewingInvoice && (
-        <div
+        <div role="dialog" aria-modal="true"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setShowPaymentModal(false);

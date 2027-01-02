@@ -955,7 +955,7 @@ export default function CreditNotes() {
                       <input
                         type="text"
                         placeholder="Search catalog medicine by name or SKU..."
-                        value={itemSearchQuery}
+                        data-picker="" value={itemSearchQuery}
                         onChange={e => setItemSearchQuery(e.target.value)}
                         style={{ width: '100%', padding: '0.6rem 0.8rem 0.6rem 2.2rem', border: '1.5px solid #cbd5e1', borderRadius: '6px', fontSize: '0.88rem' }}
                       />
@@ -968,7 +968,7 @@ export default function CreditNotes() {
                           .map(m => (
                             <div
                               key={m.id}
-                              onClick={() => handleSelectMedForPicker(m)}
+                              data-picker-option="" onClick={() => handleSelectMedForPicker(m)}
                               style={{ padding: '8px 12px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                             >
                               <div>
@@ -1005,6 +1005,7 @@ export default function CreditNotes() {
                           Batch *
                         </label>
                         <select
+                          autoFocus
                           value={selectedBatchId}
                           onChange={e => {
                             const bId = e.target.value;
@@ -1050,7 +1051,7 @@ export default function CreditNotes() {
                         <input
                           type="number"
                           min="0"
-                          value={tempStrips}
+                          value={tempStrips || ''} placeholder="0"
                           onChange={e => setTempStrips(parseInt(e.target.value) || 0)}
                           style={{ width: '100%', padding: '0.5rem', border: '1px solid #cbd5e1', borderRadius: '6px', textAlign: 'center', fontWeight: 700 }}
                         />
@@ -1063,7 +1064,7 @@ export default function CreditNotes() {
                         <input
                           type="number"
                           min="0"
-                          value={tempLoose}
+                          value={tempLoose || ''} placeholder="0"
                           onChange={e => setTempLoose(parseInt(e.target.value) || 0)}
                           style={{ width: '100%', padding: '0.5rem', border: '1px solid #cbd5e1', borderRadius: '6px', textAlign: 'center' }}
                         />
@@ -1076,7 +1077,7 @@ export default function CreditNotes() {
                         <input
                           type="number"
                           step="0.01"
-                          value={tempRate}
+                          value={tempRate || ''} placeholder="0"
                           onChange={e => setTempRate(parseFloat(e.target.value) || 0)}
                           style={{ width: '100%', padding: '0.5rem', border: '1px solid #cbd5e1', borderRadius: '6px', textAlign: 'right', fontWeight: 700 }}
                         />
@@ -1088,7 +1089,7 @@ export default function CreditNotes() {
                         </label>
                         <input
                           type="number"
-                          value={tempGstRate}
+                          value={tempGstRate || ''} placeholder="0"
                           onChange={e => setTempGstRate(parseFloat(e.target.value) || 0)}
                           style={{ width: '100%', padding: '0.5rem', border: '1px solid #cbd5e1', borderRadius: '6px', textAlign: 'center' }}
                         />
@@ -1096,7 +1097,7 @@ export default function CreditNotes() {
 
                       <button
                         type="button"
-                        onClick={handleAddLineItem}
+                        data-key-step="" onClick={handleAddLineItem}
                         style={{ padding: '0.5rem 0.9rem', background: '#4f46e5', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 700, cursor: 'pointer', fontSize: '0.82rem' }}
                       >
                         + Add Line

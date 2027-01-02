@@ -110,67 +110,72 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
   const [searchingReturnMedicines, setSearchingReturnMedicines] = useState(false);
   const [selectedReturnItem, setSelectedReturnItem] = useState<any | null>(null);
   const [selectedReturnBatch, setSelectedReturnBatch] = useState<any | null>(null);
-  const [returnStrips, setReturnStrips] = useState<string>('1');
-  const [returnLoose, setReturnLoose] = useState<string>('0');
+  const [returnStrips, setReturnStrips] = useState<string>('');
+  const [returnLoose, setReturnLoose] = useState<string>('');
   const [returnDiscount, setReturnDiscount] = useState<string>('0');
   const [currentItemRefund, setCurrentItemRefund] = useState<string>('');
 
   // Voucher Slip View
   const [viewingSlip, setViewingSlip] = useState<MultiItemReturnSlip | null>(null);
 
-  // Search medicines debounce
+  const patientRef = React.useRef<HTMLInputElement>(null);
+  const stripsRef = React.useRef<HTMLInputElement>(null);
+  const batchRef = React.useRef<HTMLDivElement>(null);
+  const selecting = React.useRef(0);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const pendingSearch = React.useRef(false);
+  const searchRef = React.useRef<HTMLInputElement>(null);
+
+  // Discard stale results, including when Enter follows quickly after typing.
   useEffect(() => {
-    if (!isOpen || !activeCompany) return;
-
-    if (!returnSearchQuery.trim()) {
-      // Load initial catalog sample
-      const loadInitialCatalog = async () => {
-        try {
-          setSearchingReturnMedicines(true);
-          const res = await api.get<{ items: any[] }>('/api/items?limit=25', {
-            companyId: activeCompany.id
-          });
-          setReturnMedicinesList(res.items || []);
-        } catch (err) {
-          console.error('Initial catalog load error:', err);
-        } finally {
-          setSearchingReturnMedicines(false);
-        }
-      };
-      loadInitialCatalog();
-      return;
-    }
-
+    if (!isOpen || !activeCompany || selectedReturnItem) return;
+    let cancelled = false;
+    const query = returnSearchQuery.trim();
     const timer = setTimeout(async () => {
       try {
-        setSearchingReturnMedicines(true);
-        const res = await api.get<{ items: any[] }>(
-          `/api/items?search=${encodeURIComponent(returnSearchQuery)}&limit=35`,
-          {
-            companyId: activeCompany.id
-          }
-        );
-        setReturnMedicinesList(res.items || []);
-      } catch (err) {
-        console.error('Search return medicines error:', err);
+        const suffix = query ? 'search=' + encodeURIComponent(query) + '&limit=35' : 'limit=25';
+        const res = await api.get<{items: any[]}>('/api/items?' + suffix, {companyId: activeCompany.id});
+        if (!cancelled) {
+          setReturnMedicinesList(res.items || []);
+          if (pendingSearch.current && searchRef.current === document.activeElement && res.items?.length)
+            void handleSelectReturnItem(res.items[0]);
+          pendingSearch.current = false;
+        }
+      } catch {
+        if (!cancelled) setReturnError('Medicine search failed. Please try again.');
       } finally {
-        setSearchingReturnMedicines(false);
+        if (!cancelled) setSearchingReturnMedicines(false);
       }
-    }, 250);
+    }, query ? 250 : 0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [returnSearchQuery, isOpen, activeCompany?.id, selectedReturnItem]);
 
-    return () => clearTimeout(timer);
-  }, [returnSearchQuery, isOpen, activeCompany?.id]);
+  const resetPicker = () => {
+    selecting.current++;
+    pendingSearch.current = false;
+    setLoadingDetail(false);
+    setSelectedReturnItem(null);
+    setSelectedReturnBatch(null);
+    setReturnSearchQuery('');
+    setReturnMedicinesList([]);
+    setReturnStrips('');
+    setReturnLoose('');
+    setReturnDiscount('0');
+    setCurrentItemRefund('');
+    setReturnError(null);
+  };
+
+  useEffect(() => {
+    if (!selectedReturnItem) return;
+    if (selectedReturnItem.batches?.length === 1) stripsRef.current?.focus();
+    else batchRef.current?.focus();
+  }, [selectedReturnItem]);
 
   // Reset or populate modal state when opening
   useEffect(() => {
     if (isOpen) {
-      setSelectedReturnItem(null);
-      setSelectedReturnBatch(null);
-      setReturnSearchQuery('');
-      setReturnStrips('1');
-      setReturnLoose('0');
-      setReturnDiscount('0');
-      setCurrentItemRefund('');
+      resetPicker();
+      patientRef.current?.focus();
       setCustomGrandTotalRefund('');
       setReturnError(null);
       setViewingSlip(null);
@@ -213,6 +218,9 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
   }, [isOpen, editingReturn]);
 
   const handleSelectReturnItem = async (initialMed: any) => {
+    if (loadingDetail) return;
+    const request = ++selecting.current;
+    setLoadingDetail(true);
     let item = initialMed;
     try {
       if (activeCompany) {
@@ -227,32 +235,36 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
       console.warn('Using cached item batches:', e);
     }
 
+    if (request !== selecting.current) return;
+    setLoadingDetail(false);
     setSelectedReturnItem(item);
     if (item.batches && item.batches.length > 0) {
       setSelectedReturnBatch(item.batches[0]);
     } else {
       setSelectedReturnBatch(null);
     }
-    setReturnStrips('1');
-    setReturnLoose('0');
-    setReturnDiscount('0');
-    setCurrentItemRefund('');
     setReturnError(null);
   };
 
+  const strips = Number(returnStrips);
+  const loose = Number(returnLoose);
+  const units = strips * (selectedReturnBatch?.conversionFactor || selectedReturnItem?.conversionFactor || 1) + loose;
+  const validQuantity = [strips, loose].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    units > 0 && units <= 2147483647;
+  const blockSubmit = isProcessingReturn || loadingDetail || Boolean(!selectedReturnItem && returnSearchQuery.trim()) ||
+    (selectedReturnItem ? !selectedReturnBatch || !validQuantity : !returnCart.length);
+
   // Gross MRP calculation before discount
   const grossCurrentItemAmount = React.useMemo(() => {
-    if (!selectedReturnBatch || !selectedReturnItem) return 0;
+    if (!selectedReturnBatch || !selectedReturnItem || !validQuantity) return 0;
     const factor = selectedReturnBatch.conversionFactor || selectedReturnItem.conversionFactor || 1;
-    const strips = Math.max(0, parseInt(returnStrips) || 0);
-    const loose = Math.max(0, parseInt(returnLoose) || 0);
     const mrp =
       Number(selectedReturnBatch.mrp) > 0
         ? Number(selectedReturnBatch.mrp)
         : Number(selectedReturnBatch.pts || 0);
     const total = strips * mrp + loose * (mrp / factor);
     return Math.round(total * 100) / 100;
-  }, [selectedReturnBatch, selectedReturnItem, returnStrips, returnLoose]);
+  }, [selectedReturnBatch, selectedReturnItem, strips, loose, validQuantity]);
 
   // Auto calculate item refund based on MRP minus discount
   const calculatedCurrentItemRefund = React.useMemo(() => {
@@ -275,11 +287,9 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
     }
 
     const factor = selectedReturnBatch.conversionFactor || selectedReturnItem.conversionFactor || 1;
-    const strips = Math.max(0, parseInt(returnStrips) || 0);
-    const loose = Math.max(0, parseInt(returnLoose) || 0);
     const totalUnits = strips * factor + loose;
 
-    if (totalUnits <= 0) {
+    if (!validQuantity || totalUnits <= 0) {
       setReturnError('Please enter at least 1 strip or loose tablet for this medicine');
       return;
     }
@@ -312,14 +322,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
     setReturnCart(prev => [...prev, newItem]);
 
     // Reset current item picker to immediately allow adding the next medicine
-    setSelectedReturnItem(null);
-    setSelectedReturnBatch(null);
-    setReturnSearchQuery('');
-    setReturnStrips('1');
-    setReturnLoose('0');
-    setReturnDiscount('0');
-    setCurrentItemRefund('');
-    setReturnError(null);
+    resetPicker();
   };
 
   const handleRemoveCartItem = (id: string) => {
@@ -346,22 +349,16 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
       ? Math.max(0, parseFloat(customGrandTotalRefund) || 0)
       : discountedCartTotal;
 
-  // Preview total for submit button when user picked an item but hasn't clicked "+ Add to List"
-  const previewSingleItemRefund = Math.round(
-    (effectiveCurrentItemRefund * (1 - numericTotalDiscountPct / 100)) * 100
-  ) / 100;
-
   // Submit Multi-Item Patient Return (Create or Edit)
   const handleProcessPatientReturn = async () => {
     if (!activeCompany) return;
 
+    if (blockSubmit) return;
     let itemsToSubmit = [...returnCart];
 
     // If staff picked a medicine but forgot to click "+ Add Medicine", auto-add it
     if (selectedReturnItem && selectedReturnBatch) {
       const factor = selectedReturnBatch.conversionFactor || selectedReturnItem.conversionFactor || 1;
-      const strips = Math.max(0, parseInt(returnStrips) || 0);
-      const loose = Math.max(0, parseInt(returnLoose) || 0);
       const totalUnits = strips * factor + loose;
 
       if (totalUnits > 0) {
@@ -828,7 +825,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                       color: 'var(--text-secondary, #64748b)'
                     }}
                   >
-                    Return multiple medicines at once, restore inventory batches, and issue a consolidated refund credit slip
+                    Enter to advance · Backspace on an empty field to go back · ↑/↓ to choose a medicine or batch
                   </p>
                 </div>
               </div>
@@ -897,7 +894,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                 <input
                   type="text"
                   placeholder="e.g. Ramesh Kumar / Cash Customer"
-                  value={returnPatientName}
+                  ref={patientRef} value={returnPatientName}
                   onChange={e => setReturnPatientName(e.target.value)}
                   style={{
                     width: '100%',
@@ -982,8 +979,26 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                     <input
                       type="text"
                       placeholder="Type medicine name or SKU to add (e.g. BETAGAL, ADDITEK, DETLAM)..."
+                      data-picker=""
+                      ref={searchRef}
+                      onBlur={() => { pendingSearch.current = false; }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing && !e.repeat &&
+                            !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey &&
+                            searchingReturnMedicines && returnSearchQuery.trim()) {
+                          e.preventDefault();
+                          pendingSearch.current = true;
+                        }
+                      }}
                       value={returnSearchQuery}
-                      onChange={e => setReturnSearchQuery(e.target.value)}
+                      onChange={e => {
+                        pendingSearch.current = false;
+                        selecting.current++;
+                        setLoadingDetail(false);
+                        setReturnMedicinesList([]);
+                        setSearchingReturnMedicines(true);
+                        setReturnSearchQuery(e.target.value);
+                      }}
                       style={{
                         width: '100%',
                         padding: '0.65rem 0.8rem 0.65rem 2.2rem',
@@ -1031,6 +1046,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                       returnMedicinesList.map(item => (
                         <div
                           key={item.id}
+                          data-picker-option=""
                           onClick={() => handleSelectReturnItem(item)}
                           style={{
                             padding: '0.6rem 0.9rem',
@@ -1115,11 +1131,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedReturnItem(null);
-                        setSelectedReturnBatch(null);
-                        setReturnSearchQuery('');
-                      }}
+                      onClick={() => resetPicker()}
                       style={{
                         background: 'none',
                         border: 'none',
@@ -1171,7 +1183,19 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                           return (
                             <div
                               key={b.id}
-                              onClick={() => setSelectedReturnBatch(b)}
+                              ref={isSelected ? batchRef : undefined}
+                              data-batch=""
+                              data-key-step=""
+                              tabIndex={isSelected ? 0 : -1}
+                              role="button"
+                              aria-pressed={isSelected}
+                              onKeyDown={e => {
+                                if (e.key === 'Backspace') {
+                                  e.preventDefault();
+                                  resetPicker();
+                                }
+                              }}
+                              onClick={() => { setSelectedReturnBatch(b); setCurrentItemRefund(''); }}
                               style={{
                                 padding: '0.6rem',
                                 borderRadius: '8px',
@@ -1242,8 +1266,10 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                         <input
                           type="number"
                           min="0"
+                          ref={stripsRef}
+                          placeholder="0"
                           value={returnStrips}
-                          onChange={e => setReturnStrips(e.target.value)}
+                          onChange={e => { setReturnStrips(e.target.value); setCurrentItemRefund(''); }}
                           style={{
                             width: '100%',
                             padding: '0.55rem',
@@ -1272,8 +1298,9 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                         <input
                           type="number"
                           min="0"
+                          placeholder="0"
                           value={returnLoose}
-                          onChange={e => setReturnLoose(e.target.value)}
+                          onChange={e => { setReturnLoose(e.target.value); setCurrentItemRefund(''); }}
                           style={{
                             width: '100%',
                             padding: '0.55rem',
@@ -1306,7 +1333,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                           step="0.5"
                           placeholder="0"
                           value={returnDiscount}
-                          onChange={e => setReturnDiscount(e.target.value)}
+                          onChange={e => { setReturnDiscount(e.target.value); setCurrentItemRefund(''); }}
                           style={{
                             width: '100%',
                             padding: '0.55rem',
@@ -1360,8 +1387,11 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
 
                       <button
                         type="button"
+                        data-key-step=""
+                        disabled={!validQuantity}
                         onClick={handleAddMedicineToCart}
                         style={{
+                          opacity: validQuantity ? 1 : 0.5,
                           padding: '0.58rem 1.1rem',
                           background: 'var(--brand-teal, #0f766e)',
                           color: '#fff',
@@ -1720,8 +1750,9 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
               </button>
               <button
                 type="button"
+                data-key-step=""
                 onClick={handleProcessPatientReturn}
-                disabled={isProcessingReturn || (returnCart.length === 0 && !selectedReturnBatch)}
+                disabled={blockSubmit}
                 style={{
                   flex: 2,
                   padding: '0.75rem',
@@ -1731,7 +1762,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                   borderRadius: '8px',
                   fontWeight: '700',
                   cursor:
-                    isProcessingReturn || (returnCart.length === 0 && !selectedReturnBatch)
+                    blockSubmit
                       ? 'not-allowed'
                       : 'pointer',
                   display: 'flex',
@@ -1740,7 +1771,7 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                   gap: '0.5rem',
                   boxShadow: '0 4px 14px rgba(225, 29, 72, 0.3)',
                   opacity:
-                    isProcessingReturn || (returnCart.length === 0 && !selectedReturnBatch) ? 0.6 : 1
+                    blockSubmit ? 0.6 : 1
                 }}
               >
                 <RotateCcw size={17} />
@@ -1749,9 +1780,9 @@ export const MultiPatientReturnModal: React.FC<MultiPatientReturnModalProps> = (
                     ? 'Saving Changes...'
                     : 'Processing Return...'
                   : `${editingReturn ? 'Save Return Changes' : 'Submit Return & Refund'} ₹${(
-                      returnCart.length > 0
-                        ? effectiveGrandTotalRefund
-                        : previewSingleItemRefund
+                      selectedReturnBatch && validQuantity && !customGrandTotalRefund.trim()
+                        ? (sumOfCartRefunds + effectiveCurrentItemRefund) * (1 - numericTotalDiscountPct / 100)
+                        : effectiveGrandTotalRefund
                     ).toFixed(2)}`}
               </button>
             </div>

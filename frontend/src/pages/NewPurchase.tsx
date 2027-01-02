@@ -1043,8 +1043,8 @@ export default function NewPurchase({
       }
     };
 
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
   });
   // Keep highlighted medicine cleanly and comfortably in view within inward line items dropdown
   useEffect(() => {
@@ -2848,7 +2848,7 @@ export default function NewPurchase({
                       value={newSupGstin}
                       onChange={e => setNewSupGstin(e.target.value.toUpperCase())}
                       onKeyDown={e => {
-                        if (e.key === 'Enter') {
+                        if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                           e.preventDefault();
                           handleQuickGstinLookup();
                         }

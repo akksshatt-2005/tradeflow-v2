@@ -420,7 +420,7 @@ export default function SelectCompany({ onCompanySelected }: SelectCompanyProps)
                     value={editGstin}
                     onChange={(e) => setEditGstin(e.target.value.toUpperCase())}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                         e.preventDefault();
                         handleEditGstAutofill();
                       }
@@ -637,7 +637,7 @@ export default function SelectCompany({ onCompanySelected }: SelectCompanyProps)
                     value={gstin}
                     onChange={(e) => setGstin(e.target.value.toUpperCase())}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
+                      if (e.key === 'Enter' && e.currentTarget.value.trim()) {
                         e.preventDefault();
                         handleGstAutofill();
                       }
