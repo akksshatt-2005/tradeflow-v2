@@ -14,7 +14,7 @@ try {
   await mock('context/AuthContext.tsx', 'export const useAuth=()=>({activeCompany:{id:"test"}})');
   await mock('api/client.ts', `
     const party={id:"p",type:"supplier",name:"ADAPT HEALTHCARE",station:"LOCAL",gstin:"09TEST000000000",address:"SUBHASH CHANDRA BOSE COMPLEX",outstandingBalance:1800};
-    export const api={get:async url=>url.includes('/statement') ? {
+    export const api={get:async url=>url.includes('unpaid-bills') ? {invoices:[],purchases:[{id:'one',invoiceNumber:'T001309',date:'2027-01-03',balanceDue:900}]} : url.includes('/statement') ? {
       summary:{openingBalance:0,totalPurchases:1800,purchaseCount:1,totalPayments:0,totalReturns:0,netOutstanding:1800},
       transactions:[{type:"PURCHASE",typeLabel:"Purchase",date:"2027-01-03",voucherNo:"T001309",debit:1800,credit:0,runningBalance:1800}]
     }:{parties:[party]}};
@@ -56,4 +56,20 @@ try {
   await p.keyboard.press('Escape');
   await p.keyboard.press('Backspace');
   assert.equal(await dialog.count(),2);
+  const voucher=p.locator('.party-voucher');
+  await voucher.getByText('Cancel').click();
+  await p.keyboard.press('Escape');
+  await p.getByRole('button',{name:'Pay',exact:true}).click();
+  await voucher.getByLabel('Apply to bill').selectOption('one');
+  assert.equal(await voucher.getByLabel('Amount').inputValue(),'900');
+  for(const [width,height] of [[1418,854],[390,600]]){
+    await p.setViewportSize({width,height});
+    assert.deepEqual(await p.locator('.voucher-overlay').boundingBox(),{x:0,y:0,width,height});
+    const box=await voucher.boundingBox();
+    assert.ok(Math.abs(box.x*2+box.width-width)<2);
+    assert.ok(await voucher.locator('.voucher-body').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await voucher.screenshot({path:'/tmp/v'+width+'.png'});
+  }
+  await voucher.getByText('Receipt · Money in').click();
+  await voucher.getByText('Save receipt').waitFor();
 } finally {await browser.close()}

@@ -2267,354 +2267,82 @@ export default function Parties() {
           RECORD PAYMENT / RECEIPT VOUCHER MODAL
           ======================================================== */}
       {showPaymentModal && paymentParty && (
-        <div role="dialog" aria-modal="true" style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          zIndex: 200,
-          padding: '1rem'
-        }}>
-          <div style={{
-            background: 'var(--card-bg, #ffffff)',
-            color: 'var(--text-primary, #0f172a)',
-            width: '100%',
-            maxWidth: '560px',
-            borderRadius: '12px',
-            padding: '1.6rem',
-            position: 'relative',
-            boxShadow: '0 25px 50px rgba(0,0,0,0.3)',
-            border: '1px solid var(--border-color, #e2e8f0)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '14px'
-          }}>
-            {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid var(--border-color, #e2e8f0)', paddingBottom: '10px' }}>
+        <div className="voucher-overlay">
+          <section className="party-voucher" role="dialog" aria-modal="true" aria-labelledby="voucher-title">
+            <div className="voucher-heading">
               <div>
-                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
-                  Record Payment / Receipt Voucher
-                </h3>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #64748b)', marginTop: '3px' }}>
-                  Party: <strong style={{ color: '#0f172a' }}>{paymentParty.name}</strong> ({paymentParty.type.toUpperCase()})
-                  {paymentParty.station && ` • Station: ${paymentParty.station}`}
-                </div>
+                <h2 id="voucher-title">{paymentType === 'PAYMENT_IN' ? 'Record receipt' : 'Record payment'}</h2>
+                <strong>{paymentParty.name}</strong> · {paymentParty.type === 'supplier' ? 'Supplier' : 'Customer'}
+                {paymentParty.station && ` · ${paymentParty.station}`}
               </div>
-              <button
-                type="button"
-                onClick={() => setShowPaymentModal(false)}
-                style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: '4px' }}
-              >
-                <X size={20} />
-              </button>
+              <button aria-label="Close voucher" onClick={() => setShowPaymentModal(false)}><X size={18}/></button>
             </div>
-
-            {/* Error banner */}
-            {paymentError && (
-              <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', color: '#991b1b', padding: '8px 12px', borderRadius: '6px', fontSize: '0.82rem' }}>
-                ⚠️ {paymentError}
-              </div>
-            )}
-
-            {/* Outstanding Balance Banner */}
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              padding: '10px 14px',
-              borderRadius: '8px',
-              backgroundColor: paymentParty.outstandingBalance > 0 ? '#fffbeb' : '#f0fdf4',
-              border: `1px solid ${paymentParty.outstandingBalance > 0 ? '#fde68a' : '#bbf7d0'}`
-            }}>
-              <div>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase' }}>
-                  Current Ledger Outstanding
+            <div className="voucher-body">
+              {paymentError && <div role="alert">{paymentError}</div>}
+              <div className="voucher-balance">
+                <div>Outstanding balance
+                  <strong>{paymentParty.outstandingBalance.toLocaleString('en-IN', {style:'currency', currency:'INR'})}</strong>
                 </div>
-                <div style={{ fontSize: '1.2rem', fontWeight: 800, color: paymentParty.outstandingBalance > 0 ? '#b45309' : '#166534' }}>
-                  ₹{paymentParty.outstandingBalance.toFixed(2)}
-                </div>
+                {paymentParty.outstandingBalance > 0 &&
+                  <button onClick={() => setPaymentAmount(String(paymentParty.outstandingBalance))}>Use full balance</button>}
               </div>
-              {paymentParty.outstandingBalance > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setPaymentAmount(String(paymentParty.outstandingBalance))}
-                  style={{
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: '6px',
-                    padding: '5px 10px',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    color: '#0284c7',
-                    cursor: 'pointer'
-                  }}
-                >
-                  Pay Full Balance
-                </button>
+              <div className="voucher-types" role="group" aria-label="Voucher type">
+                {(['PAYMENT_IN', 'PAYMENT_OUT'] as const).map(type => (
+                  <button key={type} aria-pressed={paymentType === type}
+                    onClick={() => { setPaymentType(type); setSelectedBillId(''); }}>
+                    {type === 'PAYMENT_IN' ? 'Receipt · Money in' : 'Payment · Money out'}
+                  </button>
+                ))}
+              </div>
+              <div className="voucher-fields">
+                <label>Amount (₹)
+                  <input type="number" step="0.01" required autoFocus value={paymentAmount}
+                    onChange={e => setPaymentAmount(e.target.value)}/>
+                </label>
+                <label>Voucher date
+                  <input type="date" required value={paymentDate} onChange={e => setPaymentDate(e.target.value)}/>
+                </label>
+                <label>Payment method
+                  <select value={paymentMode} onChange={e => setPaymentMode(e.target.value as typeof paymentMode)}>
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI / QR code</option>
+                    <option value="BANK_TRANSFER">Bank transfer (NEFT / RTGS)</option>
+                    <option value="CHEQUE">Cheque</option>
+                  </select>
+                </label>
+                <label>Reference number
+                  <input placeholder="UTR or cheque number" value={paymentRef} onChange={e => setPaymentRef(e.target.value)}/>
+                </label>
+              </div>
+              {((paymentType === 'PAYMENT_IN' ? unpaidBills.invoices : unpaidBills.purchases) || []).length > 0 && (
+                <label>Apply to bill (optional)
+                  <select value={selectedBillId} onChange={e => {
+                    const id = e.target.value;
+                    setSelectedBillId(id);
+                    const bills = paymentType === 'PAYMENT_IN' ? unpaidBills.invoices : unpaidBills.purchases;
+                    const bill = bills.find(b => b.id === id);
+                    if (bill?.balanceDue) setPaymentAmount(String(bill.balanceDue));
+                  }}>
+                    <option value="">On account</option>
+                    {(paymentType === 'PAYMENT_IN' ? unpaidBills.invoices : unpaidBills.purchases).map(bill => (
+                      <option key={bill.id} value={bill.id}>
+                        {paymentType === 'PAYMENT_IN' ? 'Invoice' : 'Bill'} #{bill.invoiceNumber} · {new Date(bill.date).toLocaleDateString('en-IN')} · ₹{bill.balanceDue.toFixed(2)} due
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
-            </div>
-
-            {/* Voucher Type Tabs */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                VOUCHER TYPE :
+              <label>Notes (optional)
+                <input value={paymentNotes} onChange={e => setPaymentNotes(e.target.value)}/>
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentType('PAYMENT_IN');
-                    setSelectedBillId('');
-                  }}
-                  style={{
-                    padding: '8px',
-                    borderRadius: '6px',
-                    border: '1.5px solid',
-                    borderColor: paymentType === 'PAYMENT_IN' ? '#0f766e' : '#cbd5e1',
-                    background: paymentType === 'PAYMENT_IN' ? '#f0fdf4' : '#ffffff',
-                    color: paymentType === 'PAYMENT_IN' ? '#0f766e' : '#64748b',
-                    fontWeight: 700,
-                    fontSize: '0.82rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <span>📥</span> RECEIPT (Money In / Client)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPaymentType('PAYMENT_OUT');
-                    setSelectedBillId('');
-                  }}
-                  style={{
-                    padding: '8px',
-                    borderRadius: '6px',
-                    border: '1.5px solid',
-                    borderColor: paymentType === 'PAYMENT_OUT' ? '#b45309' : '#cbd5e1',
-                    background: paymentType === 'PAYMENT_OUT' ? '#fffbeb' : '#ffffff',
-                    color: paymentType === 'PAYMENT_OUT' ? '#b45309' : '#64748b',
-                    fontWeight: 700,
-                    fontSize: '0.82rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <span>📤</span> PAYMENT (Money Out / Supplier)
-                </button>
-              </div>
             </div>
-
-            {/* Amount & Date */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                  AMOUNT (₹) * :
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={paymentAmount}
-                  onChange={e => setPaymentAmount(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '0.55rem 0.75rem',
-                    borderRadius: '6px',
-                    border: '1.5px solid #0f766e',
-                    fontSize: '1.1rem',
-                    fontWeight: 800,
-                    color: '#0f172a',
-                    outline: 'none'
-                  }}
-                  autoFocus
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                  PAYMENT DATE * :
-                </label>
-                <input
-                  type="date"
-                  value={paymentDate}
-                  onChange={e => setPaymentDate(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '0.55rem 0.75rem',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.88rem',
-                    color: '#0f172a',
-                    outline: 'none'
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Payment Mode & Reference */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                  PAYMENT MODE :
-                </label>
-                <select
-                  value={paymentMode}
-                  onChange={e => setPaymentMode(e.target.value as any)}
-                  style={{
-                    width: '100%',
-                    padding: '0.55rem 0.75rem',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                    color: '#0f172a',
-                    background: '#ffffff',
-                    outline: 'none'
-                  }}
-                >
-                  <option value="CASH">💵 Cash</option>
-                  <option value="UPI">📱 UPI / QR Code</option>
-                  <option value="BANK_TRANSFER">🏦 Bank Transfer (NEFT / RTGS)</option>
-                  <option value="CHEQUE">📝 Cheque</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                  REFERENCE / UTR / CHQ # :
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. UTR / Transaction / Cheque No."
-                  value={paymentRef}
-                  onChange={e => setPaymentRef(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '0.55rem 0.75rem',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.85rem',
-                    color: '#0f172a',
-                    outline: 'none'
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* Optional Unpaid Bill Link */}
-            {((paymentType === 'PAYMENT_IN' && (unpaidBills.invoices || []).length > 0) ||
-              (paymentType === 'PAYMENT_OUT' && (unpaidBills.purchases || []).length > 0)) && (
-              <div>
-                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                  LINK TO UNPAID BILL (OPTIONAL) :
-                </label>
-                <select
-                  value={selectedBillId}
-                  onChange={e => {
-                    const billId = e.target.value;
-                    setSelectedBillId(billId);
-                    if (billId) {
-                      if (paymentType === 'PAYMENT_IN') {
-                        const inv = (unpaidBills.invoices || []).find(i => i.id === billId);
-                        if (inv && inv.balanceDue) setPaymentAmount(String(inv.balanceDue));
-                      } else {
-                        const pur = (unpaidBills.purchases || []).find(p => p.id === billId);
-                        if (pur && pur.balanceDue) setPaymentAmount(String(pur.balanceDue));
-                      }
-                    }
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '0.55rem 0.75rem',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    fontSize: '0.82rem',
-                    color: '#0f172a',
-                    background: '#ffffff',
-                    outline: 'none'
-                  }}
-                >
-                  <option value="">— On Account / Lump Sum Payment —</option>
-                  {paymentType === 'PAYMENT_IN'
-                    ? (unpaidBills.invoices || []).map(inv => (
-                        <option key={inv.id} value={inv.id}>
-                          Invoice #{inv.invoiceNumber} ({new Date(inv.date).toLocaleDateString('en-IN')}) — Due: ₹{inv.balanceDue.toFixed(2)}
-                        </option>
-                      ))
-                    : (unpaidBills.purchases || []).map(pur => (
-                        <option key={pur.id} value={pur.id}>
-                          Bill #{pur.invoiceNumber} ({new Date(pur.date).toLocaleDateString('en-IN')}) — Due: ₹{pur.balanceDue.toFixed(2)}
-                        </option>
-                      ))}
-                </select>
-              </div>
-            )}
-
-            {/* Notes / Narration */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
-                NARRATION / NOTES :
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Received via PhonePe, or Cheque #123456 cleared"
-                value={paymentNotes}
-                onChange={e => setPaymentNotes(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '0.55rem 0.75rem',
-                  borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
-                  fontSize: '0.85rem',
-                  color: '#0f172a',
-                  outline: 'none'
-                }}
-              />
-            </div>
-
-            {/* Actions */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px', borderTop: '1px solid var(--border-color, #e2e8f0)', paddingTop: '12px' }}>
-              <button
-                type="button"
-                onClick={() => setShowPaymentModal(false)}
-                className="btn btn-secondary"
-                style={{ padding: '0.55rem 1.2rem', fontWeight: 600, fontSize: '0.85rem' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSavePayment}
-                disabled={submittingPayment}
-                style={{
-                  backgroundColor: paymentType === 'PAYMENT_IN' ? '#0f766e' : '#b45309',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: '6px',
-                  padding: '0.55rem 1.4rem',
-                  fontSize: '0.85rem',
-                  fontWeight: 700,
-                  cursor: submittingPayment ? 'not-allowed' : 'pointer',
-                  opacity: submittingPayment ? 0.7 : 1,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  boxShadow: '0 1px 2px rgba(0,0,0,0.1)'
-                }}
-              >
-                {submittingPayment ? 'Saving Voucher...' : `Save ${paymentType === 'PAYMENT_IN' ? 'Receipt' : 'Payment'} Voucher`}
+            <div className="voucher-actions">
+              <button onClick={() => setShowPaymentModal(false)}>Cancel</button>
+              <button disabled={submittingPayment} onClick={handleSavePayment}>
+                {submittingPayment ? 'Saving…' : paymentType === 'PAYMENT_IN' ? 'Save receipt' : 'Save payment'}
               </button>
             </div>
-          </div>
+          </section>
         </div>
       )}
     </div>

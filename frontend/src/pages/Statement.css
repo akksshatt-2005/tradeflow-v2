@@ -69,3 +69,74 @@
   .st-period form {flex-wrap:wrap;gap:6px}
   .st-period form button {width:100%}
 }
+
+.voucher-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  background: #10243e99;
+}
+.party-voucher {
+  display: flex;
+  flex-direction: column;
+  width: min(580px, 95vw);
+  max-height: 95dvh;
+  color: #526379;
+  background: white;
+  border-radius: 15px;
+  box-shadow: 0 24px 72px #0b1c3538;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  --pad: clamp(14px, 3vw, 24px);
+}
+.voucher-heading, .voucher-actions, .voucher-balance {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 16px var(--pad);
+}
+.voucher-heading { border-bottom: 1px solid #e1e8ef }
+.voucher-heading h2 { color: #102741; font-size: 21px; margin: 0 0 4px }
+.voucher-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 14px;
+  padding: 16px var(--pad);
+}
+.voucher-body [role=alert] { color: #a62620 }
+.voucher-balance { background: #edf6f6; padding: 11px 14px; border-radius: 9px; flex-wrap: wrap }
+.voucher-balance strong { display: block; color: #103651; font-size: 21px }
+.voucher-fields, .voucher-types { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+.party-voucher label { font-size: 13px; font-weight: 600; color: #364960; min-width: 0 }
+.party-voucher :is(input,select,button) {
+  border: 1px solid #cbd7e3;
+  border-radius: 7px;
+  background: white;
+  color: #142c45;
+  font: inherit;
+  padding: 8px 10px;
+}
+.party-voucher :is(input,select) {
+  display: block; width: 100%; min-width: 0; height: 39px; margin-top: 5px;
+  font-size: 14px; font-weight: 400;
+}
+.party-voucher input[type=number] { font-weight: 700; font-size: 17px }
+.party-voucher button { cursor: pointer; font-weight: 600 }
+.party-voucher button:hover { border-color: #08766e }
+.voucher-heading button { display: flex; padding: 6px }
+.voucher-types { background: #eff3f7; border-radius: 9px; padding: 4px; gap: 4px }
+.voucher-types button { background: transparent; border-color: transparent; color: #53657b; padding-inline: 3px }
+.voucher-types button[aria-pressed=true] { background: white; border-color: #a1cfc9; color: #00685f }
+.voucher-actions { justify-content: flex-end; border-top: 1px solid #e1e8ef; padding-block: 13px }
+.voucher-actions button { padding: 10px 17px }
+.voucher-actions button:last-child { color: white; background: #08766e; border-color: #08766e }
+.voucher-actions button:disabled { opacity: .6 }
+@media (max-width: 480px) {
+  .voucher-fields { grid-template-columns: minmax(0,1fr) }
+  .voucher-types button { font-size: 12px }
+}
