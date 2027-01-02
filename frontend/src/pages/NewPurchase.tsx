@@ -1506,7 +1506,7 @@ export default function NewPurchase({
                 <th style={{ padding: '0.75rem 0.4rem', width: '75px', minWidth: '70px', textAlign: 'center' }}>Disc%</th>
                 <th style={{ padding: '0.75rem 0.4rem', width: '75px', minWidth: '70px', textAlign: 'center' }}>GST%</th>
                 <th style={{ padding: '0.75rem 0.6rem', width: '115px', minWidth: '105px', textAlign: 'right' }}>MRP</th>
-                <th style={{ padding: '0.75rem 0.8rem', width: '125px', minWidth: '115px', textAlign: 'right' }}>Amount</th>
+                <th style={{ padding: '0.75rem 0.8rem', width: '125px', minWidth: '115px', textAlign: 'right' }}>Gross Amount</th>
                 <th style={{ padding: '0.75rem 0.4rem', width: '38px', minWidth: '38px', textAlign: 'center' }}></th>
               </tr>
             </thead>
@@ -2227,7 +2227,7 @@ export default function NewPurchase({
                       />
                     </td>
 
-                    {/* 13. Amount (Line Taxable Total e.g. Qty * Rate - Disc) */}
+                    {/* 13. Gross amount before discount and GST */}
                     <td style={{
                       padding: '0.45rem 0.7rem',
                       textAlign: 'right',
@@ -2237,7 +2237,7 @@ export default function NewPurchase({
                       fontVariantNumeric: 'tabular-nums',
                       whiteSpace: 'nowrap'
                     }}>
-                      ₹{rowCalc.taxable.toFixed(2)}
+                      ₹{rowCalc.gross.toFixed(2)}
                     </td>
 
                     {/* Delete Action */}
@@ -2424,24 +2424,29 @@ export default function NewPurchase({
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.85rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-              <span>Sub Total (Taxable) :</span>
-              <span style={{ fontWeight: '700', color: 'var(--text-primary)' }}>₹{taxableValue.toFixed(2)}</span>
+              <span>Gross total</span>
+              <span style={{ fontWeight: '700', color: 'var(--text-primary)' }}>₹{valueOfGoods.toFixed(2)}</span>
             </div>
 
             {totalDiscount > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent-red)' }}>
-                <span>Discount :</span>
+                <span>Discount</span>
                 <span>- ₹{totalDiscount.toFixed(2)}</span>
               </div>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-              <span>SGST (2.5%) :</span>
+              <span>Taxable subtotal</span>
+              <span style={{ fontWeight: '700', color: 'var(--text-primary)' }}>₹{taxableValue.toFixed(2)}</span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+              <span>SGST :</span>
               <span>₹{(totalGst / 2).toFixed(2)}</span>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
-              <span>CGST (2.5%) :</span>
+              <span>CGST :</span>
               <span>₹{(totalGst / 2).toFixed(2)}</span>
             </div>
 
