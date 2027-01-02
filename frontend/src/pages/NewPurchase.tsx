@@ -58,8 +58,9 @@ interface MedicineItem {
 }
 
 interface PackPreview {
+  target: number; factor: number;
   medicine: string; batch: string; current: number; after: number; token: string; priorAdjustment: number;
-  lines: {kind: string; number: string; id: string; pack: string; quantity: number; freeQuantity: number}[];
+  lines: {kind: string; number: string; id: string; pack: string; old: number; oldFree: number; quantity: number; freeQuantity: number}[];
 }
 
 interface PurchaseRow {
@@ -753,6 +754,18 @@ export default function NewPurchase({
   const [review, setReview] = useState<PackPreview & { url: string; company: string }>();
   const [count, setCount] = useState('');
   const [correctionError, setCorrectionError] = useState('');
+  const [reason, setReason] = useState('');
+  const [target, setTarget] = useState('');
+  const [sourceRow, setSourceRow] = useState<PurchaseRow>();
+  const openCorrection = (row: PurchaseRow) => {
+    setSourceRow(row);
+    setTarget(row.savedLine?.size === parseRowPackFactor(row.pack) ? '' : String(parseRowPackFactor(row.pack)));
+    setReview(undefined);
+    setReason('');
+    setCorrectionError('');
+    setCount('');
+    correctionDialog.current?.showModal();
+  };
   const correctPack = async (lineId?: string) => {
     if (!activeCompany || saveInFlight.current || submitting) return;
     saveInFlight.current = true;
@@ -763,12 +776,13 @@ export default function NewPurchase({
       if (lineId) {
         setReview(undefined);
         setCount('');
-        correctionDialog.current?.showModal();
+
         const url = '/api/purchases/lines/' + encodeURIComponent(lineId) + '/correct-pack';
-        const result = await api.post<PackPreview>(url, {}, { companyId: company });
+        const result = await api.post<PackPreview>(url, { target: Number(target) }, { companyId: company });
+        if (result.target !== Number(target)) throw new Error('The server needs an update. Please retry shortly.');
         setReview({ ...result, url, company });
       } else if (review && review.company === company && count === String(review.after)) {
-        await api.post(review.url, { apply: true, token: review.token, count: Number(count) }, { companyId: company });
+        await api.post(review.url, { apply: true, target: review.target, reason: reason.trim(), token: review.token, count: Number(count) }, { companyId: company });
         correctionDialog.current?.close();
         window.alert('Pack corrected for batch ' + review.batch + '. Stock: ' + review.after + ' units.');
         onCreated();
@@ -820,8 +834,8 @@ export default function NewPurchase({
       const existing = med?.batches?.find(b => b.batchNumber.toUpperCase() === r.batchNumber.trim().toUpperCase());
       const expected = existing?.conversionFactor ?? med?.conversionFactor;
       if (r.savedLine && r.savedLine.itemId === r.itemId && r.savedLine.batch === r.batchNumber &&
-          r.savedLine.size > 1 && parseRowPackFactor(pack) === 1) {
-        setError('Row ' + (i + 1) + ': Ask the owner to use Correct to 1×1 below Pack to review all linked bills.');
+          r.savedLine.size !== parseRowPackFactor(pack)) {
+        setError('Row ' + (i + 1) + ': Ask the owner to use Correct Pack Size below Pack to review all linked bills.');
         return;
       }
       if (existing && expected && parseRowPackFactor(pack) !== expected) {
@@ -1050,27 +1064,41 @@ export default function NewPurchase({
     <div style={{ padding: '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
       <dialog ref={correctionDialog} aria-labelledby="pack-title" onCancel={e => { if (submitting) e.preventDefault(); }}
         style={{ width: 'min(520px, 85vw)', border: '1px solid var(--border-color)', borderRadius: 12, padding: 24, background: 'var(--card-bg)', color: 'inherit' }}>
-        <h2 id="pack-title">Correct saved batch to 1×1</h2>
-        {correctionError ? <p role="alert">{correctionError}</p> : review ? <>
+        <h2 id="pack-title">Correct Pack Size</h2>
+        {!review && <>
+          <p>{sourceRow?.medicineName} · {sourceRow?.batchNumber} · Saved pack 1×{sourceRow?.savedLine?.size}</p>
+          <label>Correct units per pack
+            <input className="form-control" inputMode="numeric" placeholder="e.g. 10" value={target} disabled={submitting}
+              onChange={e => { setTarget(e.target.value); setCorrectionError(''); }} />
+          </label>
+        </>}
+        {correctionError && <p role="alert">{correctionError}</p>}
+        {review && <>
           <p><strong>{review.medicine} · {review.batch}</strong></p>
           <p>Check every line against the original bills. Quantities below include free units. Bill amounts stay the same.</p>
           <div style={{ maxHeight: '30vh', overflow: 'auto' }}>
             {review.lines.map(l => <div key={l.kind + l.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-color)' }}>
-              {l.kind} #{l.number} · {l.pack} → 1×1 · <strong>{l.quantity + l.freeQuantity} units</strong>
+              {l.kind} #{l.number} · {l.pack} → 1×{review.target} · {l.old + l.oldFree} → <strong>{l.quantity + l.freeQuantity} units</strong>
             </div>)}
           </div>
           <p>Stock on record: {review.current} → <strong>{review.after} units</strong></p>
           {review.priorAdjustment !== 0 && <p>Stock already differs from the original bills by {review.priorAdjustment} units. Verify the previous adjustment before confirming.</p>}
+          <label>Reason for correction
+            <input className="form-control" maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
+          </label>
           <label>Physical count for this batch
             <input className="form-control" inputMode="numeric" value={count} onChange={e => setCount(e.target.value)} />
           </label>
           {count && count !== String(review.after) && <p role="alert">Count differs. Check the batch history before continuing.</p>}
           <p>This updates all listed records and closes the bill. Unsaved edits will be discarded.</p>
-        </> : <p>Checking saved transactions…</p>}
+        </>}
         <div style={{ display: 'flex', justifyContent: 'end', gap: 12 }}>
           <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => correctionDialog.current?.close()}>Cancel</button>
+          {!review && <button type="button" className="btn btn-primary"
+            disabled={submitting || !/^[1-9]\d*$/.test(target) || !sourceRow?.savedLine}
+            onClick={() => correctPack(sourceRow?.savedLine?.id)}>Review linked bills</button>}
           {review && !correctionError && <button type="button" className="btn btn-primary"
-            disabled={submitting || count !== String(review.after) || activeCompany?.id !== review.company}
+            disabled={submitting || !reason.trim() || count !== String(review.after) || activeCompany?.id !== review.company}
             onClick={() => correctPack()}>Confirm correction</button>}
         </div>
       </dialog>
@@ -1513,6 +1541,10 @@ export default function NewPurchase({
             <tbody>
               {rows.map((row, idx) => {
                 const rowCalc = calculateRowTotal(row);
+                const savedBatch = row.savedLine && row.savedLine.itemId === row.itemId &&
+                  row.savedLine.batch === row.batchNumber ? row.savedLine : undefined;
+                const knownSize = savedBatch?.size ?? medicines.find(m => m.id === row.itemId)?.batches
+                  ?.find(b => b.batchNumber.toUpperCase() === row.batchNumber.trim().toUpperCase())?.conversionFactor;
                 const isFocused = activeRowIndex === idx;
                 const cleanQuery = (searchQuery || '').trim().toLowerCase();
                 const filteredMedicines = cleanQuery.length === 0 ? [] : medicines.filter(m => {
@@ -1838,10 +1870,12 @@ export default function NewPurchase({
                           outline: 'none'
                         }}
                       />
-                      {row.savedLine && row.savedLine.size > 1 && row.savedLine.itemId === row.itemId &&
-                        row.savedLine.batch === row.batchNumber && activeCompany?.role.toLowerCase() === 'owner' &&
-                        <button type="button" disabled={submitting} onClick={() => correctPack(row.savedLine?.id)}
-                          style={{ background: 'none', color: '#0284c7', border: 0, cursor: 'pointer', fontSize: 12, padding: '4px 0' }}>Correct to 1×1</button>}
+                      {knownSize && knownSize !== rowCalc.factor && <small role="alert" style={{display:'block', color:'var(--accent-red)'}}>
+                        Saved 1×{knownSize}. {savedBatch ? 'Owner review required.' : 'Check batch.'}
+                      </small>}
+                      {savedBatch && activeCompany?.role.toLowerCase() === 'owner' &&
+                        <button type="button" disabled={submitting} onClick={() => openCorrection(row)}
+                          style={{ background: 'none', color: '#0284c7', border: 0, cursor: 'pointer', fontSize: 12, padding: '4px 0' }}>Correct Pack Size</button>}
                     </td>
 
                     {/* 4. HSN */}

@@ -1,4 +1,4 @@
-import { packCorrection } from './packCorrection.js';
+import { packCorrection, packReport } from './packCorrection.js';
 import { failure } from '../utils/logger.js';
 import { purchaseReport } from './purchaseReport.js';
 import { Router, Response } from 'express';
@@ -191,6 +191,7 @@ const router = Router();
 router.use(requireAuth);
 router.use(requireCompany);
 router.post('/lines/:lineId/correct-pack', requireActiveLicense, packCorrection);
+router.get('/pack-report', requireActiveLicense, packReport);
 router.get('/report', purchaseReport);
 
 /**

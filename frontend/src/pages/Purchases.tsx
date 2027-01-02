@@ -106,6 +106,40 @@ interface PurchasesProps {
 
 export default function Purchases({ initialShowNewPurchase = false }: PurchasesProps = {}) {
   const { activeCompany } = useAuth();
+  type PackIssue = { id: string; purchaseId: string; number: string; medicine: string; batch: string;
+    stock: number; pack: string | null; size: number; catalog: number };
+  const [packIssues, setPackIssues] = useState<PackIssue[]>();
+  const [scanning, setScanning] = useState(false);
+  const scan = useRef<AbortController>();
+  useEffect(() => {
+    setPackIssues(undefined);
+    setScanning(false);
+    return () => scan.current?.abort();
+  }, [activeCompany?.id]);
+  const reviewPacks = async () => {
+    if (!activeCompany || scanning) return;
+    const controller = new AbortController();
+    scan.current = controller;
+    setScanning(true);
+    setPackIssues(undefined);
+    try {
+      let cursor = '';
+      const issues: PackIssue[] = [];
+      do {
+        const page: { issues: PackIssue[]; next: string | null } = await api.get(
+          '/api/purchases/pack-report?after=' + encodeURIComponent(cursor),
+          {companyId: activeCompany.id, signal: controller.signal});
+        if (controller.signal.aborted) return;
+        issues.push(...page.issues);
+        cursor = page.next || '';
+      } while (cursor);
+      setPackIssues(issues);
+    } catch {
+      if (!controller.signal.aborted) window.alert('Could not complete pack review. Please retry.');
+    } finally {
+      if (!controller.signal.aborted) setScanning(false);
+    }
+  };
   const [mutating, setMutating] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [period, setPeriod] = useState<PeriodOption>('TODAY');
@@ -454,6 +488,10 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {activeCompany?.role.toLowerCase() === 'owner' &&
+            <button className="btn btn-secondary" disabled={scanning} onClick={reviewPacks}>
+              {scanning ? 'Checking packs…' : 'Review pack sizes'}
+            </button>}
           <button
             onClick={handleExportPurchases} disabled={loading || exporting || pending}
             className="btn btn-secondary"
@@ -481,6 +519,20 @@ export default function Purchases({ initialShowNewPurchase = false }: PurchasesP
           </button>
         </div>
       </div>
+      {packIssues && activeCompany?.role.toLowerCase() === 'owner' &&
+        <section className="card" style={{padding:16, maxHeight:350, overflow:'auto'}}>
+          <button className="btn btn-secondary" style={{float:'right'}} onClick={() => setPackIssues(undefined)}>Close</button>
+          <strong>Pack review · {packIssues.length} purchase lines</strong>
+          <p>Check pack differences and negative stock against the original bills. Different batches may legitimately use different packs.</p>
+          {packIssues.map(issue => <div key={issue.id} style={{padding:'8px 0', borderTop:'1px solid var(--border-color)'}}>
+            <button className="btn btn-secondary" onClick={() => {
+              setPackIssues(undefined);
+              setEditingPurchaseId(issue.purchaseId);
+              setShowNewPurchase(true);
+            }}>Open #{issue.number}</button>
+            {' '}{issue.medicine} · {issue.batch} · Bill {issue.pack || 'unknown'} · Batch 1×{issue.size} · Catalog 1×{issue.catalog} · Stock {issue.stock}
+          </div>)}
+        </section>}
 
       {failed && <div role="alert">{valid ? <>Could not load purchases. <button className="btn btn-secondary" onClick={fetchPurchases}>Retry</button></> : 'Choose a valid date range.'}</div>}
       {pending && <div role="status">{report ? 'Refreshing saved figures…' : 'Loading purchases…'}</div>}
