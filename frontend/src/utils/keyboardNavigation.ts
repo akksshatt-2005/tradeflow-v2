@@ -25,12 +25,16 @@ function fieldsIn(scope: HTMLElement) {
 
 export function installKeyboardNavigation() {
   let movedBack = false;
+  let backspaceOrigin: EventTarget | null = null;
   function guard(e: KeyboardEvent) {
     if (!(e.target instanceof HTMLElement) || !e.target.matches(fieldSelector)) return;
-    if (!e.repeat) movedBack = false;
+    if (!e.repeat && e.key === 'Backspace') {
+      movedBack = false;
+      backspaceOrigin = e.target;
+    }
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     // Holding a key must never carry deletion or an action into another field.
-    if (e.repeat && (e.key === 'Enter' || (e.key === 'Backspace' && movedBack))) {
+    if (e.repeat && (e.key === 'Enter' || (e.key === 'Backspace' && (movedBack || e.target !== backspaceOrigin)))) {
       e.preventDefault();
       e.stopPropagation();
     }

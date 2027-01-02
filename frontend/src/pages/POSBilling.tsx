@@ -351,12 +351,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           setDoctorRegNo(inv.doctorRegNo || '');
           setPaymentMode((inv.paymentMode as any) || 'CASH');
           setBillDiscountPct(Number(inv.billDiscountPct) || 0);
-          // If paid matched grandTotal exactly (normal full payment), keep paidAmount synced as ''
-          // so adding a 10% discount or editing items auto-updates PAID to the new total.
-          const isExactFullPaid =
-            (inv.paymentMode || 'CASH') !== 'CREDIT' &&
-            Math.abs(Number(inv.paidAmount || 0) - Number(inv.grandTotal || 0)) < 0.01;
-          setPaidAmount(isExactFullPaid ? '' : String(inv.paidAmount ?? ''));
+          setPaidAmount(String(inv.paidAmount ?? ''));
           setNotes(inv.notes || '');
           setIsGstBill(Number(inv.totalTax || 0) > 0 || Boolean(inv.customerGstin));
 
@@ -391,7 +386,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 currentStock: matchedBatch?.currentStock || 999,
                 strips,
                 looseQty: loose,
-                quantity: i.quantity || ((strips * factor) + loose) || 1,
+                quantity: (strips * factor) + loose,
                 freeQuantity: i.freeQuantity || 0,
                 unitPrice,
                 mrp: Number(i.mrp || 0),
@@ -460,43 +455,17 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
     }));
   };
 
-  // Select Item & Auto-Pick Batch with Highest Stock / More Strips (User can change batch anytime)
+  // When multiple batches exist, require an explicit choice.
   const handleSelectItem = (item: MedicineItem) => {
-    // Sort batches: highest stock (more strips) first. In case of equal stock, break tie with earlier expiry.
-    const sortedBatches = [...(item.batches || [])].sort((a, b) => {
-      if (b.currentStock !== a.currentStock) {
-        return b.currentStock - a.currentStock;
-      }
-      return new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime();
-    });
-
-    let availableBatches = sortedBatches.filter(b => b.currentStock > 0);
-
-    if (availableBatches.length === 0) {
-      availableBatches = sortedBatches;
-    }
-
+    const availableBatches = item.batches || [];
     if (availableBatches.length === 0) {
       setError(`"${item.name}" does not have any registered batch. Please add an opening batch in Medicine Catalog.`);
       return;
     }
 
-    // Default to the batch containing more strips / stock
-    const defaultBatch = availableBatches[0];
-    const unitPrice = Number(defaultBatch.mrp) || Number(defaultBatch.pts) || 0;
-    const catalogGst = Number(item.gstRate) !== undefined && !isNaN(Number(item.gstRate)) ? Number(item.gstRate) : 5.0;
-    const gstRate = isGstBill ? catalogGst : 0;
-    const factor = defaultBatch.conversionFactor || item.conversionFactor || 1;
-
-    // Default 1 Strip
-    const strips = 1;
-    const looseQty = 0;
-    const totalUnits = (strips * factor) + looseQty;
-
-    const lineGross = (strips * unitPrice) + (looseQty * (unitPrice / factor));
-    const lineTaxable = lineGross;
-    const lineGst = (lineTaxable * gstRate) / 100;
-    const lineTotal = lineTaxable + lineGst;
+    const batch = availableBatches.length === 1 ? availableBatches[0] : null;
+    const factor = batch?.conversionFactor || item.conversionFactor || 1;
+    const gstRate = isGstBill ? Number(item.gstRate ?? 5) : 0;
 
     const newItem: SaleLineItem = {
       itemId: item.id,
@@ -505,21 +474,21 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       sku: item.sku,
       pack: factor > 1 ? `${factor} ${item.unit}` : item.unit,
       conversionFactor: factor,
-      batchId: defaultBatch.id,
-      batchNumber: defaultBatch.batchNumber,
-      expiryDate: defaultBatch.expiryDate,
-      currentStock: defaultBatch.currentStock,
-      strips: 1,
+      batchId: batch?.id ?? '',
+      batchNumber: batch?.batchNumber ?? '',
+      expiryDate: batch?.expiryDate ?? '',
+      currentStock: batch?.currentStock ?? 0,
+      strips: 0,
       looseQty: 0,
-      quantity: totalUnits,
+      quantity: 0,
       freeQuantity: 0,
-      unitPrice,
-      mrp: Number(defaultBatch.mrp),
+      unitPrice: Number(batch?.mrp) || Number(batch?.pts) || 0,
+      mrp: Number(batch?.mrp) || 0,
       discountPercent: 0,
       gstRate,
-      taxableAmount: lineTaxable,
-      gstAmount: lineGst,
-      totalAmount: lineTotal
+      taxableAmount: 0,
+      gstAmount: 0,
+      totalAmount: 0
     };
 
     hasEditedItemsRef.current = true;
@@ -531,12 +500,17 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
     setSelectedMedIndex(0);
     setError(null);
 
-    // Auto-focus strips quantity input of the newly added line
-    setTimeout(() => {
-      stripsInputRefs.current[newIdx]?.focus();
-      stripsInputRefs.current[newIdx]?.select();
-    }, 60);
+    setDraftOpen(false);
+    pendingLine.current = newIdx;
   };
+
+  const pendingLine = useRef<number | null>(null);
+  React.useLayoutEffect(() => {
+    const index = pendingLine.current;
+    if (index === null) return;
+    pendingLine.current = null;
+    (batchRefs.current[index] ?? stripsInputRefs.current[index])?.focus();
+  }, [invoiceItems.length]);
 
   // Update specific field in item row
   const updateLineItem = (index: number, updates: Partial<SaleLineItem>) => {
@@ -563,7 +537,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
       item.strips = strips;
       item.looseQty = loose;
-      item.quantity = Math.max(1, totalUnits);
+      item.quantity = totalUnits;
       item.unitPrice = pricePerStrip;
       item.discountPercent = discPct;
       item.gstRate = gstRate;
@@ -578,6 +552,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
 
   const removeLineItem = (index: number) => {
     hasEditedItemsRef.current = true;
+    setFinished(false);
     setInvoiceItems(prev => prev.filter((_, i) => i !== index));
     if (activeRowIndex >= invoiceItems.length - 1) {
       setActiveRowIndex(Math.max(0, invoiceItems.length - 2));
@@ -625,9 +600,87 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
   const grandTotal = Math.round(rawGrandTotal);
   const roundOff = Math.round((grandTotal - rawGrandTotal) * 100) / 100;
 
-  const numericPaid = paidAmount === ''
-    ? (paymentMode === 'CREDIT' ? 0 : grandTotal)
-    : Math.max(0, parseFloat(paidAmount) || 0);
+  const numericPaid = Number(paidAmount);
+  const paidRef = useRef<HTMLInputElement>(null);
+  const looseRefs = useRef<Record<number, HTMLInputElement | null>>({});
+  const batchRefs = useRef<Record<number, HTMLSelectElement | null>>({});
+  const [finished, setFinished] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(true);
+  const draftFocus = useRef(false);
+  const openDraft = () => {
+    setFinished(false);
+    if (draftOpen || !invoiceItems.length) medicineInputRef.current?.focus();
+    else {
+      draftFocus.current = true;
+      setDraftOpen(true);
+    }
+  };
+  React.useLayoutEffect(() => {
+    if (draftOpen && draftFocus.current) {
+      draftFocus.current = false;
+      medicineInputRef.current?.focus();
+    }
+  }, [draftOpen]);
+  const endRequested = medicineSearch.trim().toLowerCase() === 'end' && invoiceItems.length > 0;
+
+  const focusQuantity = (index: number) => {
+    setActiveRowIndex(index);
+    if (!invoiceItems[index]?.batchId && batchRefs.current[index]) batchRefs.current[index]?.focus();
+    else stripsInputRefs.current[index]?.focus();
+  };
+
+  const reviewLines = () => {
+    const index = invoiceItems.findIndex(line => !line.batchId || !Number.isSafeInteger(line.quantity) || line.quantity <= 0);
+    if (index < 0) return true;
+    setError('Select a batch and enter strips or loose tablets for ' + invoiceItems[index].medicineName + '.');
+    setFinished(false);
+    focusQuantity(index);
+    return false;
+  };
+
+  const finishList = () => {
+    setShowMedicineDropdown(false);
+    setMedicineSearch('');
+    if (!reviewLines()) return;
+    setError(null);
+    setDraftOpen(false);
+    setFinished(true);
+    paidRef.current?.focus();
+  };
+
+  const backFromLine = (index: number) => {
+    if (invoiceItems[index].quantity || invoiceItems[index].freeQuantity) return;
+    removeLineItem(index);
+    setError(null);
+    if (index > 0) {
+      setActiveRowIndex(index - 1);
+      looseRefs.current[index - 1]?.focus();
+    } else openDraft();
+  };
+
+  const quantityKey = (e: React.KeyboardEvent<HTMLInputElement>, index: number, loose: boolean) => {
+    if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (!invoiceItems[index].batchId) return focusQuantity(index);
+      if (!loose) return looseRefs.current[index]?.focus();
+      if (!invoiceItems[index].quantity) {
+        setError('Enter strips or loose tablets before continuing.');
+        return focusQuantity(index);
+      }
+      setError(null);
+      if (index + 1 < invoiceItems.length) return focusQuantity(index + 1);
+      openDraft();
+    } else if (e.key === 'Backspace' && !e.currentTarget.value && !e.currentTarget.validity.badInput) {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (loose) return stripsInputRefs.current[index]?.focus();
+      const line = invoiceItems[index];
+      if (line.looseQty) return looseRefs.current[index]?.focus();
+      backFromLine(index);
+    }
+  };
 
   // Change = how much cash to return to patient (when they overpay)
   const changeToReturn = Math.max(0, numericPaid - grandTotal);
@@ -727,7 +780,8 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
       if (e.repeat) return;
       if (index === 0 && showCustomerDropdown && accountIndex >= 0 && accountIndex <= accountMatches.length) {
         chooseAccount(accountIndex === 0 ? null : accountMatches[accountIndex - 1]);
-      } else fields[index + 1].current?.focus();
+      } else if (index === fields.length - 2) openDraft();
+      else fields[index + 1].current?.focus();
     }
   };
 
@@ -748,7 +802,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
         }
       } else if (e.key === 'F3') {
         e.preventDefault();
-        medicineInputRef.current?.focus();
+        openDraft();
       } else if (e.ctrlKey && e.key === 'Enter') {
         e.preventDefault();
         if (invoiceItems.length > 0 && !submittingRef.current) {
@@ -761,15 +815,27 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [invoiceItems.length, onBack]);
+  }, [invoiceItems.length, onBack, draftOpen]);
 
   const handleSaveInvoice = async () => {
-    if (submittingRef.current || !activeCompany) return;
+    if (submittingRef.current || showPrintModal || !activeCompany) return;
     if (invoiceItems.length === 0) {
       setError('Please add at least one medicine item to generate invoice.');
       return;
     }
 
+    if (!reviewLines()) return;
+    if (medicineSearch.trim()) {
+      if (endRequested) return finishList();
+      setError('Select the medicine or clear the search before saving.');
+      openDraft();
+      return;
+    }
+    if (!paidAmount.trim() || !Number.isFinite(numericPaid) || numericPaid < 0 || !paidRef.current?.validity.valid) {
+      setError('Enter the amount received, including 0 for an unpaid bill.');
+      paidRef.current?.focus();
+      return;
+    }
     // Negative stock is allowed (Tally Prime / Marg ERP style) for fast retail checkout
     try {
       submittingRef.current = true;
@@ -931,7 +997,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             {editingInvoiceId ? `EDIT SALE INVOICE #${nextInvoiceNo}` : 'SALE ENTRY / POS BILLING TERMINAL'}
           </h1>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            <strong>[Enter]</strong> Next / Select • <strong>[Backspace]</strong> Previous when empty • <strong>[↑/↓]</strong> Party / Meds • <strong>[F3]</strong> Search • <strong>[F1]</strong> Doctor • <strong>[F2/Ctrl+Enter]</strong> Save • <strong>[Alt+S]</strong> Sales
+            <strong>[Enter]</strong> Next / Select • <strong>[Backspace]</strong> Previous when empty • <strong>[↑/↓]</strong> Party / Meds • <strong>[F3]</strong> Next medicine • <strong>END</strong> Payment • <strong>[F1]</strong> Doctor • <strong>[F2/Ctrl+Enter]</strong> Save • <strong>[Alt+S]</strong> Sales
           </div>
         </div>
 
@@ -1485,7 +1551,6 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 min="0"
                 max="100"
                 step="0.5"
-                placeholder="0"
                 value={billDiscountPct === 0 ? '' : billDiscountPct}
                 onFocus={e => e.target.select()}
                 onClick={e => (e.target as HTMLInputElement).select()}
@@ -1529,16 +1594,302 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           </div>
         </div>
 
+        {/* Sale Entry Grid (Responsive & Horizontal Scroll Protected) */}
+        <div style={{ overflowX: 'auto', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
+          <table style={{ width: '100%', minWidth: '1060px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <thead>
+              <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                <th style={{ padding: '0.75rem 0.6rem', width: '38px', minWidth: '38px', textAlign: 'center' }}>#</th>
+                <th style={{ padding: '0.75rem 0.8rem', minWidth: '200px' }}>PRODUCT</th>
+                <th style={{ padding: '0.75rem 0.6rem', width: '85px', minWidth: '85px', textAlign: 'center' }}>PACK</th>
+                <th style={{ padding: '0.75rem 0.8rem', width: '180px', minWidth: '170px' }}>BATCH</th>
+                <th style={{ padding: '0.75rem 0.6rem', width: '85px', minWidth: '80px', textAlign: 'center' }} title="Full Strips / Packs">STRIPS</th>
+                <th style={{ padding: '0.75rem 0.6rem', width: '90px', minWidth: '85px', textAlign: 'center' }} title="Loose Tablets (e.g. 2 tabs or 12 tabs)">LOOSE TABS</th>
+                <th style={{ padding: '0.75rem 0.6rem', width: '115px', minWidth: '105px', textAlign: 'right' }}>M.R.P./S</th>
+                <th style={{ padding: '0.75rem 0.6rem', width: '75px', minWidth: '70px', textAlign: 'center' }}>DIS%</th>
+                <th style={{ padding: '0.75rem 0.6rem', width: '80px', minWidth: '75px', textAlign: 'center' }} title="GST rate percentage (Editable per item)">GST% ✎</th>
+                <th style={{ padding: '0.75rem 0.8rem', width: '130px', minWidth: '120px', textAlign: 'right' }}>AMOUNT (₹)</th>
+                <th style={{ padding: '0.75rem 0.5rem', width: '35px', minWidth: '35px' }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {invoiceItems.length === 0 ? (
+                <tr>
+                  <td colSpan={11} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                    <Pill size={32} style={{ opacity: 0.3, marginBottom: '0.5rem' }} />
+                    <p style={{ margin: 0, fontWeight: '500' }}>No medicines added to bill yet.</p>
+                    <p style={{ fontSize: '0.8rem', marginTop: '0.2rem', color: 'var(--text-muted)' }}>Press F3 or search below to add a medicine.</p>
+                  </td>
+                </tr>
+              ) : (
+                invoiceItems.map((item, idx) => {
+                  const isFocused = activeRowIndex === idx;
+                  const medicine = items.find(i => i.id === item.itemId);
+                  const batches = [...(medicine?.batches || [])].sort((a, b) => {
+                    if (b.currentStock !== a.currentStock) {
+                      return b.currentStock - a.currentStock;
+                    }
+                    return new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime();
+                  });
+
+                  return (
+                    <tr
+                      key={idx}
+                      onClick={() => setActiveRowIndex(idx)}
+                      style={{
+                        borderBottom: '1px solid var(--border-color)',
+                        background: isFocused ? 'rgba(20, 184, 166, 0.08)' : 'transparent'
+                      }}
+                    >
+                      <td style={{ padding: '0.6rem 0.6rem', textAlign: 'center', color: 'var(--text-secondary)' }}>{idx + 1}</td>
+
+                      {/* Product Name */}
+                      <td style={{ padding: '0.6rem 0.8rem' }}>
+                        <div style={{ fontWeight: '700', color: 'var(--text-primary)' }}>{item.medicineName}</div>
+                        {item.genericName && (
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{item.genericName}</div>
+                        )}
+                      </td>
+
+                      {/* Pack */}
+                      <td style={{ padding: '0.6rem 0.6rem', color: 'var(--text-secondary)', textAlign: 'center', fontWeight: '500' }}>
+                        {item.pack}
+                      </td>
+
+                      {/* Batch Selection */}
+                      <td style={{ padding: '0.6rem 0.7rem' }}>
+                        {batches.length > 1 ? (
+                          <select
+                            ref={el => { batchRefs.current[idx] = el; }}
+                            aria-label={`Batch ${idx + 1}`}
+                            value={item.batchId}
+                            onKeyDown={e => {
+                              if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return;
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                if (item.batchId) stripsInputRefs.current[idx]?.focus();
+                              } else if (e.key === 'Backspace' && !item.batchId && !item.quantity) {
+                                e.preventDefault();
+                                if (e.repeat) return;
+                                backFromLine(idx);
+                              }
+                            }}
+                            onChange={e => {
+                              const b = batches.find(x => x.id === e.target.value);
+                              if (b) {
+                                const bFactor = b.conversionFactor || medicine?.conversionFactor || 1;
+                                updateLineItem(idx, {
+                                  batchId: b.id,
+                                  batchNumber: b.batchNumber,
+                                  expiryDate: b.expiryDate,
+                                  currentStock: b.currentStock,
+                                  conversionFactor: bFactor,
+                                  pack: bFactor > 1 ? `${bFactor} ${medicine?.unit || 'TAB'}` : (medicine?.unit || item.pack),
+                                  mrp: Number(b.mrp),
+                                  unitPrice: Number(b.mrp) || Number(b.pts) || 0
+                                });
+                              }
+                            }}
+                            title="Choose the batch being sold."
+                            style={{
+                              width: '100%',
+                              boxSizing: 'border-box',
+                              padding: '0.4rem 0.5rem',
+                              background: 'var(--bg-secondary)',
+                              border: '1.5px solid var(--brand-teal)',
+                              borderRadius: '6px',
+                              color: 'var(--text-primary)',
+                              fontSize: '0.82rem',
+                              fontWeight: '600',
+                              cursor: 'pointer',
+                              outline: 'none',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            <option value="" disabled>Choose batch</option>
+                            {batches.map(b => {
+                              const factor = b.conversionFactor || medicine?.conversionFactor || 1;
+                              const strips = factor > 1 ? Math.floor(b.currentStock / factor) : b.currentStock;
+                              const loose = factor > 1 ? b.currentStock % factor : 0;
+                              const stockStr = factor > 1
+                                ? `${strips} Str${loose > 0 ? ` + ${loose}T` : ''} (${b.currentStock} units)`
+                                : `${b.currentStock} units`;
+
+                              return (
+                                <option key={b.id} value={b.id}>
+                                  {b.batchNumber}{factor > 1 ? ` (1*${factor})` : ''} — Stock: {stockStr} | Exp: {formatDateLabel(b.expiryDate)}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        ) : (
+                          <div style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            background: 'rgba(20, 184, 166, 0.08)',
+                            color: 'var(--brand-teal)',
+                            padding: '0.35rem 0.6rem',
+                            borderRadius: '5px',
+                            border: '1px solid rgba(20, 184, 166, 0.2)',
+                            fontFamily: 'monospace',
+                            fontWeight: '700',
+                            fontSize: '0.85rem',
+                            whiteSpace: 'nowrap'
+                          }}>
+                            <span>{item.batchNumber} · 1×{item.conversionFactor}</span>
+                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: '500' }}>
+                              ({item.currentStock ?? medicine?.batches?.[0]?.currentStock ?? 0} {(item.conversionFactor || medicine?.conversionFactor || 1) > 1 ? `(${Math.floor((item.currentStock || 0) / (item.conversionFactor || medicine?.conversionFactor || 1))} Str)` : 'units'})
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* STRI (Full Strips) */}
+                      <td style={{ padding: '0.6rem 0.5rem' }}>
+                        <input
+                          ref={el => { stripsInputRefs.current[idx] = el; }}
+                          type="number"
+                          min="0"
+                          aria-label={`Strips ${idx + 1}`}
+                          value={item.strips === 0 ? '' : item.strips}
+                          onFocus={e => e.target.select()}
+                          onClick={e => (e.target as HTMLInputElement).select()}
+                          onChange={e => {
+                            const val = e.target.value;
+                            if (/^\d*$/.test(val)) updateLineItem(idx, { strips: Number(val) });
+                          }}
+                          onKeyDown={e => quantityKey(e, idx, false)}
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.4rem 0.3rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'center', fontWeight: '700' }}
+                        />
+                      </td>
+
+                      {/* LOOSE TABS (Loose Units) */}
+                      <td style={{ padding: '0.6rem 0.5rem' }}>
+                        <input
+                          type="number"
+                          min="0"
+                          ref={el => { looseRefs.current[idx] = el; }}
+                          aria-label={`Loose tablets ${idx + 1}`}
+                          title="Loose Tablets (e.g. 2 tabs)"
+                          value={item.looseQty === 0 ? '' : item.looseQty}
+                          onFocus={e => e.target.select()}
+                          onClick={e => (e.target as HTMLInputElement).select()}
+                          onChange={e => {
+                            const val = e.target.value;
+                            if (/^\d*$/.test(val)) updateLineItem(idx, { looseQty: Number(val) });
+                          }}
+                          onKeyDown={e => quantityKey(e, idx, true)}
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.4rem 0.3rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'center', fontWeight: '700' }}
+                        />
+                      </td>
+
+                      {/* MRP / Strip Price */}
+                      <td style={{ padding: '0.6rem 0.5rem' }}>
+                        <input
+                          type="number"
+                          step="0.01"
+                          value={item.unitPrice === 0 ? '' : item.unitPrice}
+                          onFocus={e => e.target.select()}
+                          onClick={e => (e.target as HTMLInputElement).select()}
+                          onChange={e => {
+                            const val = e.target.value;
+                            updateLineItem(idx, { unitPrice: val === '' ? 0 : Math.max(0, parseFloat(val) || 0) });
+                          }}
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.45rem 0.65rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'right', fontWeight: '700', fontVariantNumeric: 'tabular-nums' }}
+                        />
+                      </td>
+
+                      {/* Discount % */}
+                      <td style={{ padding: '0.6rem 0.5rem' }}>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          value={item.discountPercent === 0 ? '' : item.discountPercent}
+                          onFocus={e => e.target.select()}
+                          onClick={e => (e.target as HTMLInputElement).select()}
+                          onChange={e => {
+                            const val = e.target.value;
+                            updateLineItem(idx, { discountPercent: val === '' ? 0 : Math.min(100, Math.max(0, parseFloat(val) || 0)) });
+                          }}
+                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.4rem 0.3rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'center' }}
+                        />
+                      </td>
+
+                      {/* GST % (Directly Editable per row) */}
+                      <td style={{ padding: '0.6rem 0.4rem', textAlign: 'center' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px' }}>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.5"
+                            value={item.gstRate === 0 ? '' : item.gstRate}
+                            onFocus={e => e.target.select()}
+                            onClick={e => (e.target as HTMLInputElement).select()}
+                            onChange={e => {
+                              const val = e.target.value;
+                              const newGst = val === '' ? 0 : Math.max(0, parseFloat(val) || 0);
+                              updateLineItem(idx, { gstRate: newGst });
+                            }}
+                            style={{
+                              width: '56px',
+                              boxSizing: 'border-box',
+                              padding: '0.35rem 0.2rem',
+                              background: item.gstRate === 0 ? 'rgba(148, 163, 184, 0.12)' : 'rgba(20, 184, 166, 0.1)',
+                              border: item.gstRate === 0 ? '1px dashed var(--border-color)' : '1px solid var(--brand-teal)',
+                              borderRadius: '5px',
+                              color: item.gstRate === 0 ? 'var(--text-secondary)' : 'var(--brand-teal)',
+                              fontWeight: '700',
+                              textAlign: 'center',
+                              fontSize: '0.85rem'
+                            }}
+                            title="Edit GST % for this line item (Enter 0 for Non-GST/Exempt)"
+                          />
+                          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>%</span>
+                        </div>
+                      </td>
+
+                      {/* Line Amount */}
+                      <td style={{ padding: '0.6rem 0.8rem', textAlign: 'right', fontWeight: '800', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                        ₹{item.totalAmount.toFixed(2)}
+                      </td>
+
+                      {/* Remove */}
+                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
+                        <button
+                          onClick={() => removeLineItem(idx)}
+                          style={{ background: 'none', border: 'none', color: 'var(--accent-red)', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px' }}
+                          title="Remove item"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
         {/* Medicine Search Bar */}
-        <div style={{ padding: '0.8rem 1rem', borderBottom: '1px solid var(--border-color)', position: 'relative', background: 'var(--bg-secondary)' }}>
-          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+        {invoiceItems.length > 0 && !draftOpen && (
+          <div style={{display:'flex', gap:12, padding:'0.6rem 1rem', alignItems:'center'}}>
+            <button type="button" className="btn btn-secondary" onClick={openDraft}>+ Next medicine (F3)</button>
+            <button type="button" className="btn btn-secondary" onClick={finishList}>End of list · Paid</button>
+          </div>
+        )}
+        <div style={{ display:draftOpen || !invoiceItems.length ? 'flex' : 'none', alignItems:'center', gap:12, padding: '0.8rem 1rem', borderBottom: '1px solid var(--border-color)', position: 'relative', background: 'var(--bg-secondary)' }}>
+          <strong style={{ color:'#0f766e' }}>{invoiceItems.length + 1}</strong>
+          <div style={{ flex:1, position: 'relative', display: 'flex', alignItems: 'center' }}>
             <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#0f766e', display: 'flex', alignItems: 'center', pointerEvents: 'none', zIndex: 2 }}>
               <Search size={16} />
             </span>
             <input
               ref={medicineInputRef}
               type="text"
-              placeholder="Search by brand name, generic name, or barcode... [F3] (Use ↑ / ↓ to navigate, Enter to select)"
+              placeholder={invoiceItems.length ? 'Next medicine or type END for payment' : 'Search by brand name, generic name, or barcode... [F3]'}
               value={medicineSearch}
               onChange={e => {
                 setMedicineSearch(e.target.value);
@@ -1546,8 +1897,21 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 setShowMedicineDropdown(true);
               }}
               onKeyDown={e => {
-                if (e.key === 'Backspace') return navigateSale(e);
+                if (e.key === 'Backspace') {
+                  if (medicineSearch || !invoiceItems.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return navigateSale(e);
+                  e.preventDefault();
+                  if (!e.repeat) {
+                    setDraftOpen(false);
+                    looseRefs.current[invoiceItems.length - 1]?.focus();
+                  }
+                  return;
+                }
                 if (e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || (e.repeat && e.key === 'Enter')) return;
+                if (e.key === 'Enter' && endRequested) {
+                  e.preventDefault();
+                  finishList();
+                  return;
+                }
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   if (!showMedicineDropdown) {
@@ -1589,11 +1953,12 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                 }
               }}
               onFocus={() => {
+                setFinished(false);
                 if ((medicineSearch || '').trim().length > 0) {
                   setShowMedicineDropdown(true);
                 }
               }}
-              onBlur={() => setTimeout(() => setShowMedicineDropdown(false), 200)}
+              onBlur={() => setShowMedicineDropdown(false)}
               style={{
                 width: '100%',
                 padding: '0.65rem 1rem 0.65rem 2.4rem',
@@ -1610,6 +1975,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             {showMedicineDropdown && (medicineSearch || '').trim().length > 0 && (
               <div
                 ref={medicineDropdownRef}
+                onMouseDown={e => e.preventDefault()}
                 style={{
                   position: 'absolute',
                   top: '100%',
@@ -1625,7 +1991,11 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                   boxShadow: '0 16px 40px rgba(0,0,0,0.45)'
                 }}
               >
-                {filteredMedicines.length === 0 ? (
+                {endRequested ? (
+                  <button type="button" onClick={finishList} style={{width:'100%', padding:14, textAlign:'left', border:0, background:'#ccfbf1', color:'#115e59', fontWeight:700, cursor:'pointer'}}>
+                    End of list · Enter to record payment
+                  </button>
+                ) : filteredMedicines.length === 0 ? (
                   <div style={{ padding: '0.9rem 1rem', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
                     No medicines matching "{medicineSearch}"
                   </div>
@@ -1701,283 +2071,6 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           </div>
         </div>
 
-        {/* Sale Entry Grid (Responsive & Horizontal Scroll Protected) */}
-        <div style={{ overflowX: 'auto', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-          <table style={{ width: '100%', minWidth: '1060px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
-            <thead>
-              <tr style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', textAlign: 'left', color: 'var(--text-secondary)' }}>
-                <th style={{ padding: '0.75rem 0.6rem', width: '38px', minWidth: '38px', textAlign: 'center' }}>#</th>
-                <th style={{ padding: '0.75rem 0.8rem', minWidth: '200px' }}>PRODUCT</th>
-                <th style={{ padding: '0.75rem 0.6rem', width: '85px', minWidth: '85px', textAlign: 'center' }}>PACK</th>
-                <th style={{ padding: '0.75rem 0.8rem', width: '180px', minWidth: '170px' }}>BATCH</th>
-                <th style={{ padding: '0.75rem 0.6rem', width: '85px', minWidth: '80px', textAlign: 'center' }} title="Full Strips / Packs">STRIPS</th>
-                <th style={{ padding: '0.75rem 0.6rem', width: '90px', minWidth: '85px', textAlign: 'center' }} title="Loose Tablets (e.g. 2 tabs or 12 tabs)">LOOSE TABS</th>
-                <th style={{ padding: '0.75rem 0.6rem', width: '115px', minWidth: '105px', textAlign: 'right' }}>M.R.P./S</th>
-                <th style={{ padding: '0.75rem 0.6rem', width: '75px', minWidth: '70px', textAlign: 'center' }}>DIS%</th>
-                <th style={{ padding: '0.75rem 0.6rem', width: '80px', minWidth: '75px', textAlign: 'center' }} title="GST rate percentage (Editable per item)">GST% ✎</th>
-                <th style={{ padding: '0.75rem 0.8rem', width: '130px', minWidth: '120px', textAlign: 'right' }}>AMOUNT (₹)</th>
-                <th style={{ padding: '0.75rem 0.5rem', width: '35px', minWidth: '35px' }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {invoiceItems.length === 0 ? (
-                <tr>
-                  <td colSpan={11} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                    <Pill size={32} style={{ opacity: 0.3, marginBottom: '0.5rem' }} />
-                    <p style={{ margin: 0, fontWeight: '500' }}>No medicines added to bill yet.</p>
-                    <p style={{ fontSize: '0.8rem', marginTop: '0.2rem', color: 'var(--text-muted)' }}>Press [F3] or search product above to add.</p>
-                  </td>
-                </tr>
-              ) : (
-                invoiceItems.map((item, idx) => {
-                  const isFocused = activeRowIndex === idx;
-                  const medicine = items.find(i => i.id === item.itemId);
-                  const batches = [...(medicine?.batches || [])].sort((a, b) => {
-                    if (b.currentStock !== a.currentStock) {
-                      return b.currentStock - a.currentStock;
-                    }
-                    return new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime();
-                  });
-
-                  return (
-                    <tr
-                      key={idx}
-                      onClick={() => setActiveRowIndex(idx)}
-                      style={{
-                        borderBottom: '1px solid var(--border-color)',
-                        background: isFocused ? 'rgba(20, 184, 166, 0.08)' : 'transparent'
-                      }}
-                    >
-                      <td style={{ padding: '0.6rem 0.6rem', textAlign: 'center', color: 'var(--text-secondary)' }}>{idx + 1}</td>
-
-                      {/* Product Name */}
-                      <td style={{ padding: '0.6rem 0.8rem' }}>
-                        <div style={{ fontWeight: '700', color: 'var(--text-primary)' }}>{item.medicineName}</div>
-                        {item.genericName && (
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{item.genericName}</div>
-                        )}
-                      </td>
-
-                      {/* Pack */}
-                      <td style={{ padding: '0.6rem 0.6rem', color: 'var(--text-secondary)', textAlign: 'center', fontWeight: '500' }}>
-                        {item.pack}
-                      </td>
-
-                      {/* Batch Selection */}
-                      <td style={{ padding: '0.6rem 0.7rem' }}>
-                        {batches.length > 1 ? (
-                          <select
-                            value={item.batchId}
-                            onChange={e => {
-                              const b = batches.find(x => x.id === e.target.value);
-                              if (b) {
-                                const bFactor = b.conversionFactor || medicine?.conversionFactor || 1;
-                                updateLineItem(idx, {
-                                  batchId: b.id,
-                                  batchNumber: b.batchNumber,
-                                  expiryDate: b.expiryDate,
-                                  currentStock: b.currentStock,
-                                  conversionFactor: bFactor,
-                                  pack: bFactor > 1 ? `${bFactor} ${medicine?.unit || 'TAB'}` : (medicine?.unit || item.pack),
-                                  mrp: Number(b.mrp),
-                                  unitPrice: Number(b.mrp) || Number(b.pts) || 0
-                                });
-                              }
-                            }}
-                            title="Batch containing more strips is selected by default. Click to switch batch."
-                            style={{
-                              width: '100%',
-                              boxSizing: 'border-box',
-                              padding: '0.4rem 0.5rem',
-                              background: 'var(--bg-secondary)',
-                              border: '1.5px solid var(--brand-teal)',
-                              borderRadius: '6px',
-                              color: 'var(--text-primary)',
-                              fontSize: '0.82rem',
-                              fontWeight: '600',
-                              cursor: 'pointer',
-                              outline: 'none',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            {batches.map(b => {
-                              const factor = b.conversionFactor || medicine?.conversionFactor || 1;
-                              const strips = factor > 1 ? Math.floor(b.currentStock / factor) : b.currentStock;
-                              const loose = factor > 1 ? b.currentStock % factor : 0;
-                              const stockStr = factor > 1
-                                ? `${strips} Str${loose > 0 ? ` + ${loose}T` : ''} (${b.currentStock} units)`
-                                : `${b.currentStock} units`;
-
-                              return (
-                                <option key={b.id} value={b.id}>
-                                  {b.batchNumber}{factor > 1 ? ` (1*${factor})` : ''} — Stock: {stockStr} | Exp: {formatDateLabel(b.expiryDate)}
-                                </option>
-                              );
-                            })}
-                          </select>
-                        ) : (
-                          <div style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.35rem',
-                            background: 'rgba(20, 184, 166, 0.08)',
-                            color: 'var(--brand-teal)',
-                            padding: '0.35rem 0.6rem',
-                            borderRadius: '5px',
-                            border: '1px solid rgba(20, 184, 166, 0.2)',
-                            fontFamily: 'monospace',
-                            fontWeight: '700',
-                            fontSize: '0.85rem',
-                            whiteSpace: 'nowrap'
-                          }}>
-                            <span>{item.batchNumber} · 1×{item.conversionFactor}</span>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: '500' }}>
-                              ({item.currentStock ?? medicine?.batches?.[0]?.currentStock ?? 0} {(item.conversionFactor || medicine?.conversionFactor || 1) > 1 ? `(${Math.floor((item.currentStock || 0) / (item.conversionFactor || medicine?.conversionFactor || 1))} Str)` : 'units'})
-                            </span>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* STRI (Full Strips) */}
-                      <td style={{ padding: '0.6rem 0.5rem' }}>
-                        <input
-                          ref={el => { stripsInputRefs.current[idx] = el; }}
-                          type="number"
-                          min="0"
-                          placeholder="0"
-                          value={item.strips === 0 ? '' : item.strips}
-                          onFocus={e => e.target.select()}
-                          onClick={e => (e.target as HTMLInputElement).select()}
-                          onChange={e => {
-                            const val = e.target.value;
-                            updateLineItem(idx, { strips: val === '' ? 0 : Math.max(0, parseInt(val) || 0) });
-                          }}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              medicineInputRef.current?.focus();
-                            }
-                          }}
-                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.4rem 0.3rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'center', fontWeight: '700' }}
-                        />
-                      </td>
-
-                      {/* LOOSE TABS (Loose Units) */}
-                      <td style={{ padding: '0.6rem 0.5rem' }}>
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="0"
-                          title="Loose Tablets (e.g. 2 tabs)"
-                          value={item.looseQty === 0 ? '' : item.looseQty}
-                          onFocus={e => e.target.select()}
-                          onClick={e => (e.target as HTMLInputElement).select()}
-                          onChange={e => {
-                            const val = e.target.value;
-                            updateLineItem(idx, { looseQty: val === '' ? 0 : Math.max(0, parseInt(val) || 0) });
-                          }}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              medicineInputRef.current?.focus();
-                            }
-                          }}
-                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.4rem 0.3rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'center', fontWeight: '700' }}
-                        />
-                      </td>
-
-                      {/* MRP / Strip Price */}
-                      <td style={{ padding: '0.6rem 0.5rem' }}>
-                        <input
-                          type="number"
-                          step="0.01"
-                          placeholder="0.00"
-                          value={item.unitPrice === 0 ? '' : item.unitPrice}
-                          onFocus={e => e.target.select()}
-                          onClick={e => (e.target as HTMLInputElement).select()}
-                          onChange={e => {
-                            const val = e.target.value;
-                            updateLineItem(idx, { unitPrice: val === '' ? 0 : Math.max(0, parseFloat(val) || 0) });
-                          }}
-                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.45rem 0.65rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'right', fontWeight: '700', fontVariantNumeric: 'tabular-nums' }}
-                        />
-                      </td>
-
-                      {/* Discount % */}
-                      <td style={{ padding: '0.6rem 0.5rem' }}>
-                        <input
-                          type="number"
-                          min="0"
-                          max="100"
-                          placeholder="0"
-                          value={item.discountPercent === 0 ? '' : item.discountPercent}
-                          onFocus={e => e.target.select()}
-                          onClick={e => (e.target as HTMLInputElement).select()}
-                          onChange={e => {
-                            const val = e.target.value;
-                            updateLineItem(idx, { discountPercent: val === '' ? 0 : Math.min(100, Math.max(0, parseFloat(val) || 0)) });
-                          }}
-                          style={{ width: '100%', boxSizing: 'border-box', padding: '0.4rem 0.3rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', textAlign: 'center' }}
-                        />
-                      </td>
-
-                      {/* GST % (Directly Editable per row) */}
-                      <td style={{ padding: '0.6rem 0.4rem', textAlign: 'center' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px' }}>
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.5"
-                            placeholder="0"
-                            value={item.gstRate === 0 ? '' : item.gstRate}
-                            onFocus={e => e.target.select()}
-                            onClick={e => (e.target as HTMLInputElement).select()}
-                            onChange={e => {
-                              const val = e.target.value;
-                              const newGst = val === '' ? 0 : Math.max(0, parseFloat(val) || 0);
-                              updateLineItem(idx, { gstRate: newGst });
-                            }}
-                            style={{
-                              width: '56px',
-                              boxSizing: 'border-box',
-                              padding: '0.35rem 0.2rem',
-                              background: item.gstRate === 0 ? 'rgba(148, 163, 184, 0.12)' : 'rgba(20, 184, 166, 0.1)',
-                              border: item.gstRate === 0 ? '1px dashed var(--border-color)' : '1px solid var(--brand-teal)',
-                              borderRadius: '5px',
-                              color: item.gstRate === 0 ? 'var(--text-secondary)' : 'var(--brand-teal)',
-                              fontWeight: '700',
-                              textAlign: 'center',
-                              fontSize: '0.85rem'
-                            }}
-                            title="Edit GST % for this line item (Enter 0 for Non-GST/Exempt)"
-                          />
-                          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>%</span>
-                        </div>
-                      </td>
-
-                      {/* Line Amount */}
-                      <td style={{ padding: '0.6rem 0.8rem', textAlign: 'right', fontWeight: '800', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                        ₹{item.totalAmount.toFixed(2)}
-                      </td>
-
-                      {/* Remove */}
-                      <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }}>
-                        <button
-                          onClick={() => removeLineItem(idx)}
-                          style={{ background: 'none', border: 'none', color: 'var(--accent-red)', cursor: 'pointer', padding: '0.3rem', borderRadius: '4px' }}
-                          title="Remove item"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
       </div>
 
       {/* Split Bottom Multi-Pane HUD (Responsive) */}
@@ -2032,8 +2125,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                   type="button"
                   onClick={() => {
                     setPaymentMode(mode);
-                    if (mode === 'CREDIT') setPaidAmount('0');
-                    else setPaidAmount('');
+                    setPaidAmount('');
                   }}
                   style={{
                     padding: '0.3rem 0.6rem',
@@ -2111,15 +2203,27 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           {/* Paid Amount & Balance / Change */}
           <div style={{ marginTop: '0.8rem', paddingTop: '0.8rem', borderTop: '1px dashed var(--border-color)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>PAID (₹)</label>
+              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', marginBottom: '0.2rem' }}>PAID (₹) {finished && '· Enter to save'}</label>
               <input
                 type="number"
-                step="1"
+                ref={paidRef}
+                aria-label="Amount received"
+                step="0.01"
                 min="0"
-                placeholder={paymentMode === 'CREDIT' ? '0' : String(grandTotal.toFixed(0))}
+                placeholder="Amount received"
+                onKeyDown={e => {
+                  if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (!e.repeat) void handleSaveInvoice();
+                  } else if (e.key === 'Backspace' && !paidAmount && !e.currentTarget.validity.badInput) {
+                    e.preventDefault();
+                    if (!e.repeat) openDraft();
+                  }
+                }}
                 value={paidAmount}
                 onFocus={e => e.target.select()}
-                onChange={e => setPaidAmount(e.target.value)}
+                onChange={e => { setPaidAmount(e.target.value); setError(null); }}
                 style={{ width: '100%', padding: '0.45rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', fontWeight: '700', fontSize: '0.9rem', textAlign: 'right' }}
               />
             </div>
