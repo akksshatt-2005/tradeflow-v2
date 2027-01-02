@@ -61,6 +61,10 @@ try {
   const type = text => p.keyboard.type(text);
   const active = async label => assert.equal(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),label);
   const sales = () => p.evaluate(()=>window.sales);
+  const aboveTable = async () => assert.ok(await p.evaluate(() =>
+    document.activeElement.getBoundingClientRect().bottom <= document.querySelector('table').getBoundingClientRect().top
+  ));
+  await aboveTable();
   await type('Demo');
   await enter();
   await active('Strips 1');
@@ -72,6 +76,7 @@ try {
   await type('3');
   await enter();
   await focus('Next medicine');
+  await aboveTable();
   await type('Other');
   await enter();
   await active('Batch 2');

@@ -1594,6 +1594,203 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
           </div>
         </div>
 
+        {/* Medicine Search Bar */}
+        {invoiceItems.length > 0 && !draftOpen && (
+          <div style={{display:'flex', gap:12, padding:'0.6rem 1rem', alignItems:'center'}}>
+            <button type="button" className="btn btn-secondary" onClick={openDraft}>+ Next medicine (F3)</button>
+            <button type="button" className="btn btn-secondary" onClick={finishList}>End of list · Paid</button>
+          </div>
+        )}
+        <div style={{ display:draftOpen || !invoiceItems.length ? 'flex' : 'none', alignItems:'center', gap:12, padding: '0.8rem 1rem', borderBottom: '1px solid var(--border-color)', position: 'relative', background: 'var(--bg-secondary)' }}>
+          <div style={{ flex:1, position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#0f766e', display: 'flex', alignItems: 'center', pointerEvents: 'none', zIndex: 2 }}>
+              <Search size={16} />
+            </span>
+            <input
+              ref={medicineInputRef}
+              type="text"
+              placeholder={invoiceItems.length ? 'Next medicine or type END for payment' : 'Search by brand name, generic name, or barcode... [F3]'}
+              value={medicineSearch}
+              onChange={e => {
+                setMedicineSearch(e.target.value);
+                setSelectedMedIndex(0);
+                setShowMedicineDropdown(true);
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Backspace') {
+                  if (medicineSearch || !invoiceItems.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return navigateSale(e);
+                  e.preventDefault();
+                  if (!e.repeat) {
+                    setDraftOpen(false);
+                    looseRefs.current[invoiceItems.length - 1]?.focus();
+                  }
+                  return;
+                }
+                if (e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || (e.repeat && e.key === 'Enter')) return;
+                if (e.key === 'Enter' && endRequested) {
+                  e.preventDefault();
+                  finishList();
+                  return;
+                }
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  if (!showMedicineDropdown) {
+                    setShowMedicineDropdown(true);
+                  }
+                  isKeyboardNavRef.current = true;
+                  if (keyboardTimerRef.current) clearTimeout(keyboardTimerRef.current);
+                  keyboardTimerRef.current = setTimeout(() => {
+                    isKeyboardNavRef.current = false;
+                  }, 400);
+
+                  if (filteredMedicines.length > 0) {
+                    setSelectedMedIndex(prev => Math.min(filteredMedicines.length - 1, prev + 1));
+                  }
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  if (!showMedicineDropdown) {
+                    setShowMedicineDropdown(true);
+                  }
+                  isKeyboardNavRef.current = true;
+                  if (keyboardTimerRef.current) clearTimeout(keyboardTimerRef.current);
+                  keyboardTimerRef.current = setTimeout(() => {
+                    isKeyboardNavRef.current = false;
+                  }, 400);
+
+                  if (filteredMedicines.length > 0) {
+                    setSelectedMedIndex(prev => Math.max(0, prev - 1));
+                  }
+                } else if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (filteredMedicines.length > 0) {
+                    const target = (selectedMedIndex >= 0 && selectedMedIndex < filteredMedicines.length)
+                      ? filteredMedicines[selectedMedIndex]
+                      : filteredMedicines[0];
+                    handleSelectItem(target);
+                  }
+                } else if (e.key === 'Escape') {
+                  setShowMedicineDropdown(false);
+                }
+              }}
+              onFocus={() => {
+                setFinished(false);
+                if ((medicineSearch || '').trim().length > 0) {
+                  setShowMedicineDropdown(true);
+                }
+              }}
+              onBlur={() => setShowMedicineDropdown(false)}
+              style={{
+                width: '100%',
+                padding: '0.65rem 1rem 0.65rem 2.4rem',
+                background: '#ffffff',
+                border: '2px solid #e2e8f0',
+                borderRadius: '8px',
+                color: '#0f172a',
+                fontWeight: '600',
+                fontSize: '0.9rem',
+                outline: 'none'
+              }}
+            />
+
+            {showMedicineDropdown && (medicineSearch || '').trim().length > 0 && (
+              <div
+                ref={medicineDropdownRef}
+                onMouseDown={e => e.preventDefault()}
+                style={{
+                  position: 'absolute',
+                  top: '100%',
+                  left: 0,
+                  right: 0,
+                  background: 'var(--card-bg)',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: '8px',
+                  marginTop: '4px',
+                  maxHeight: '340px',
+                  overflowY: 'auto',
+                  zIndex: 99999,
+                  boxShadow: '0 16px 40px rgba(0,0,0,0.45)'
+                }}
+              >
+                {endRequested ? (
+                  <button type="button" onClick={finishList} style={{width:'100%', padding:14, textAlign:'left', border:0, background:'#ccfbf1', color:'#115e59', fontWeight:700, cursor:'pointer'}}>
+                    End of list · Enter to record payment
+                  </button>
+                ) : filteredMedicines.length === 0 ? (
+                  <div style={{ padding: '0.9rem 1rem', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
+                    No medicines matching "{medicineSearch}"
+                  </div>
+                ) : (
+                  filteredMedicines.map((med, idx) => {
+                    const isSelected = idx === selectedMedIndex;
+                    const totalStock = med.totalStock ?? (med.batches || []).reduce((s, b) => s + (b.currentStock || 0), 0) ?? 0;
+                    const sortedMedBatches = [...(med.batches || [])].sort((a, b) => {
+                      if (b.currentStock !== a.currentStock) return b.currentStock - a.currentStock;
+                      return new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime();
+                    });
+                    const topBatch = sortedMedBatches[0];
+                    return (
+                      <div
+                        key={med.id}
+                        data-med-index={idx}
+                        onClick={() => handleSelectItem(med)}
+                        onMouseMove={() => {
+                          if (!isKeyboardNavRef.current && selectedMedIndex !== idx) {
+                            setSelectedMedIndex(idx);
+                          }
+                        }}
+                        style={{
+                          padding: '0.7rem 1rem',
+                          borderBottom: '1px solid var(--border-color)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          background: isSelected ? 'rgba(20, 184, 166, 0.15)' : 'transparent',
+                          borderLeft: isSelected ? '4px solid var(--brand-teal)' : '4px solid transparent',
+                          transition: 'background 0.1s ease'
+                        }}
+                      >
+                        <div style={{ flex: 1, minWidth: 0, paddingRight: '0.8rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span style={{ fontWeight: '700', color: isSelected ? 'var(--brand-teal)' : 'var(--text-primary)' }}>
+                              {med.name}
+                            </span>
+                            {isSelected && (
+                              <span style={{
+                                background: 'var(--brand-teal)',
+                                color: '#ffffff',
+                                fontSize: '0.68rem',
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                fontWeight: '700'
+                              }}>
+                                ↵ Press Enter
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                            {med.genericName ? `${med.genericName} • ` : ''}Pack: {[...new Set(med.batches?.map(b => b.conversionFactor || med.conversionFactor))].map(n => '1×' + n).join(', ') || '1×' + med.conversionFactor} {med.gstRate !== undefined ? `• GST: ${med.gstRate}%` : ''}
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                          <div style={{ fontWeight: '800', color: totalStock > 0 ? 'var(--brand-teal)' : (totalStock < 0 ? 'var(--accent-red)' : 'var(--text-muted)') }}>
+                            {totalStock > 0 ? `${totalStock} in stock` : (totalStock < 0 ? `${totalStock} units (Negative)` : '0 in stock')}
+                          </div>
+                          {topBatch && (
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                              MRP: ₹{Number(topBatch.mrp || 0).toFixed(2)} | Exp: {formatDateLabel(topBatch.expiryDate)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Sale Entry Grid (Responsive & Horizontal Scroll Protected) */}
         <div style={{ overflowX: 'auto', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
           <table style={{ width: '100%', minWidth: '1060px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
@@ -1618,7 +1815,7 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
                   <td colSpan={11} style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
                     <Pill size={32} style={{ opacity: 0.3, marginBottom: '0.5rem' }} />
                     <p style={{ margin: 0, fontWeight: '500' }}>No medicines added to bill yet.</p>
-                    <p style={{ fontSize: '0.8rem', marginTop: '0.2rem', color: 'var(--text-muted)' }}>Press F3 or search below to add a medicine.</p>
+                    <p style={{ fontSize: '0.8rem', marginTop: '0.2rem', color: 'var(--text-muted)' }}>Press F3 or search above to add a medicine.</p>
                   </td>
                 </tr>
               ) : (
@@ -1873,204 +2070,6 @@ export default function POSBilling({ onBack, onInvoiceCreated, editingInvoiceId 
             </tbody>
           </table>
         </div>
-        {/* Medicine Search Bar */}
-        {invoiceItems.length > 0 && !draftOpen && (
-          <div style={{display:'flex', gap:12, padding:'0.6rem 1rem', alignItems:'center'}}>
-            <button type="button" className="btn btn-secondary" onClick={openDraft}>+ Next medicine (F3)</button>
-            <button type="button" className="btn btn-secondary" onClick={finishList}>End of list · Paid</button>
-          </div>
-        )}
-        <div style={{ display:draftOpen || !invoiceItems.length ? 'flex' : 'none', alignItems:'center', gap:12, padding: '0.8rem 1rem', borderBottom: '1px solid var(--border-color)', position: 'relative', background: 'var(--bg-secondary)' }}>
-          <strong style={{ color:'#0f766e' }}>{invoiceItems.length + 1}</strong>
-          <div style={{ flex:1, position: 'relative', display: 'flex', alignItems: 'center' }}>
-            <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#0f766e', display: 'flex', alignItems: 'center', pointerEvents: 'none', zIndex: 2 }}>
-              <Search size={16} />
-            </span>
-            <input
-              ref={medicineInputRef}
-              type="text"
-              placeholder={invoiceItems.length ? 'Next medicine or type END for payment' : 'Search by brand name, generic name, or barcode... [F3]'}
-              value={medicineSearch}
-              onChange={e => {
-                setMedicineSearch(e.target.value);
-                setSelectedMedIndex(0);
-                setShowMedicineDropdown(true);
-              }}
-              onKeyDown={e => {
-                if (e.key === 'Backspace') {
-                  if (medicineSearch || !invoiceItems.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return navigateSale(e);
-                  e.preventDefault();
-                  if (!e.repeat) {
-                    setDraftOpen(false);
-                    looseRefs.current[invoiceItems.length - 1]?.focus();
-                  }
-                  return;
-                }
-                if (e.ctrlKey || e.metaKey || e.nativeEvent.isComposing || (e.repeat && e.key === 'Enter')) return;
-                if (e.key === 'Enter' && endRequested) {
-                  e.preventDefault();
-                  finishList();
-                  return;
-                }
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  if (!showMedicineDropdown) {
-                    setShowMedicineDropdown(true);
-                  }
-                  isKeyboardNavRef.current = true;
-                  if (keyboardTimerRef.current) clearTimeout(keyboardTimerRef.current);
-                  keyboardTimerRef.current = setTimeout(() => {
-                    isKeyboardNavRef.current = false;
-                  }, 400);
-
-                  if (filteredMedicines.length > 0) {
-                    setSelectedMedIndex(prev => Math.min(filteredMedicines.length - 1, prev + 1));
-                  }
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  if (!showMedicineDropdown) {
-                    setShowMedicineDropdown(true);
-                  }
-                  isKeyboardNavRef.current = true;
-                  if (keyboardTimerRef.current) clearTimeout(keyboardTimerRef.current);
-                  keyboardTimerRef.current = setTimeout(() => {
-                    isKeyboardNavRef.current = false;
-                  }, 400);
-
-                  if (filteredMedicines.length > 0) {
-                    setSelectedMedIndex(prev => Math.max(0, prev - 1));
-                  }
-                } else if (e.key === 'Enter') {
-                  e.preventDefault();
-                  if (filteredMedicines.length > 0) {
-                    const target = (selectedMedIndex >= 0 && selectedMedIndex < filteredMedicines.length)
-                      ? filteredMedicines[selectedMedIndex]
-                      : filteredMedicines[0];
-                    handleSelectItem(target);
-                  }
-                } else if (e.key === 'Escape') {
-                  setShowMedicineDropdown(false);
-                }
-              }}
-              onFocus={() => {
-                setFinished(false);
-                if ((medicineSearch || '').trim().length > 0) {
-                  setShowMedicineDropdown(true);
-                }
-              }}
-              onBlur={() => setShowMedicineDropdown(false)}
-              style={{
-                width: '100%',
-                padding: '0.65rem 1rem 0.65rem 2.4rem',
-                background: '#ffffff',
-                border: '2px solid #e2e8f0',
-                borderRadius: '8px',
-                color: '#0f172a',
-                fontWeight: '600',
-                fontSize: '0.9rem',
-                outline: 'none'
-              }}
-            />
-
-            {showMedicineDropdown && (medicineSearch || '').trim().length > 0 && (
-              <div
-                ref={medicineDropdownRef}
-                onMouseDown={e => e.preventDefault()}
-                style={{
-                  position: 'absolute',
-                  top: '100%',
-                  left: 0,
-                  right: 0,
-                  background: 'var(--card-bg)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '8px',
-                  marginTop: '4px',
-                  maxHeight: '340px',
-                  overflowY: 'auto',
-                  zIndex: 99999,
-                  boxShadow: '0 16px 40px rgba(0,0,0,0.45)'
-                }}
-              >
-                {endRequested ? (
-                  <button type="button" onClick={finishList} style={{width:'100%', padding:14, textAlign:'left', border:0, background:'#ccfbf1', color:'#115e59', fontWeight:700, cursor:'pointer'}}>
-                    End of list · Enter to record payment
-                  </button>
-                ) : filteredMedicines.length === 0 ? (
-                  <div style={{ padding: '0.9rem 1rem', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
-                    No medicines matching "{medicineSearch}"
-                  </div>
-                ) : (
-                  filteredMedicines.map((med, idx) => {
-                    const isSelected = idx === selectedMedIndex;
-                    const totalStock = med.totalStock ?? (med.batches || []).reduce((s, b) => s + (b.currentStock || 0), 0) ?? 0;
-                    const sortedMedBatches = [...(med.batches || [])].sort((a, b) => {
-                      if (b.currentStock !== a.currentStock) return b.currentStock - a.currentStock;
-                      return new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime();
-                    });
-                    const topBatch = sortedMedBatches[0];
-                    return (
-                      <div
-                        key={med.id}
-                        data-med-index={idx}
-                        onClick={() => handleSelectItem(med)}
-                        onMouseMove={() => {
-                          if (!isKeyboardNavRef.current && selectedMedIndex !== idx) {
-                            setSelectedMedIndex(idx);
-                          }
-                        }}
-                        style={{
-                          padding: '0.7rem 1rem',
-                          borderBottom: '1px solid var(--border-color)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          background: isSelected ? 'rgba(20, 184, 166, 0.15)' : 'transparent',
-                          borderLeft: isSelected ? '4px solid var(--brand-teal)' : '4px solid transparent',
-                          transition: 'background 0.1s ease'
-                        }}
-                      >
-                        <div style={{ flex: 1, minWidth: 0, paddingRight: '0.8rem' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ fontWeight: '700', color: isSelected ? 'var(--brand-teal)' : 'var(--text-primary)' }}>
-                              {med.name}
-                            </span>
-                            {isSelected && (
-                              <span style={{
-                                background: 'var(--brand-teal)',
-                                color: '#ffffff',
-                                fontSize: '0.68rem',
-                                padding: '1px 6px',
-                                borderRadius: '4px',
-                                fontWeight: '700'
-                              }}>
-                                ↵ Press Enter
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                            {med.genericName ? `${med.genericName} • ` : ''}Pack: {[...new Set(med.batches?.map(b => b.conversionFactor || med.conversionFactor))].map(n => '1×' + n).join(', ') || '1×' + med.conversionFactor} {med.gstRate !== undefined ? `• GST: ${med.gstRate}%` : ''}
-                          </div>
-                        </div>
-                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                          <div style={{ fontWeight: '800', color: totalStock > 0 ? 'var(--brand-teal)' : (totalStock < 0 ? 'var(--accent-red)' : 'var(--text-muted)') }}>
-                            {totalStock > 0 ? `${totalStock} in stock` : (totalStock < 0 ? `${totalStock} units (Negative)` : '0 in stock')}
-                          </div>
-                          {topBatch && (
-                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                              MRP: ₹{Number(topBatch.mrp || 0).toFixed(2)} | Exp: {formatDateLabel(topBatch.expiryDate)}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
       </div>
 
       {/* Split Bottom Multi-Pane HUD (Responsive) */}
