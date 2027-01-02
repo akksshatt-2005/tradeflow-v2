@@ -1,0 +1,71 @@
+.statement-overlay {
+  position: fixed; inset: 0; z-index: 150; display: grid; place-items: center;
+  padding: min(2vw,20px); background: #0f203c99;
+}
+.party-statement {
+  width: min(1040px,96vw); max-height: 94dvh; overflow: auto; overscroll-behavior: contain;
+  background: white; border-radius: 14px; padding: clamp(14px,3vw,28px);
+  color: #53657a; font-size: 13px; line-height: 1.5;
+  box-shadow: 0 18px 65px #08152838; overflow-wrap:anywhere; font-variant-numeric: tabular-nums;
+}
+.party-statement button,.party-statement input {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  font:inherit; font-size:12px; font-weight:600; color:#203450; white-space:nowrap;
+  border:1px solid #cdd9e3; border-radius:7px; background:white; padding:6px 10px; min-height:34px;
+}
+.party-statement button {cursor:pointer}
+.party-statement button:hover,.party-statement button[aria-pressed=true] {background:#e1f4f1;color:#00675f;border-color:#92ccc4}
+.party-statement .st-primary {background:#08766e;color:white;border-color:#08766e}
+.party-statement button:focus-visible {outline:2px solid #0284c7;outline-offset:2px}
+.party-statement .st-close {float:right;padding:6px}
+.st-kind {color:#08766e;font-weight:750;letter-spacing:.1em;text-transform:uppercase;font-size:11px}
+.party-statement h2 {font-size:clamp(19px,3vw,25px);margin:3px 40px 5px 0;color:#122441;line-height:1.25}
+.st-meta,.st-actions,.st-period,.st-presets,.st-period form {display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.st-meta {gap:3px 16px}
+.st-actions {margin:14px 0}
+.st-period {border-block:1px solid #dee6ee;padding:12px 0;justify-content:space-between}
+.st-presets button {border-color:transparent;padding-inline:7px}
+.st-period form {white-space:nowrap;flex-wrap:nowrap;min-width:0}
+.st-period input {min-width:0;width:134px;padding:5px}
+.st-summary {display:grid;grid-template-columns:repeat(4,1fr) 1.2fr;background:#f4f7fa;border-radius:9px;overflow:hidden;margin:16px 0}
+.st-summary div {padding:13px;min-width:0}
+.st-summary dt,.party-statement small {font-size:12px;font-weight:500}
+.st-summary dd {font-size:17px;font-weight:700;color:#132641;margin:2px 0 0}
+.st-summary div:last-child {background:#103651;color:#d5efed}
+.st-summary div:last-child dd {color:white}
+.party-statement h3 {display:flex;justify-content:space-between;align-items:center;color:#172d48;font-size:16px;margin:16px 0 8px}
+.party-statement h3 small {color:#53657a}
+.party-statement table {border-collapse:collapse;table-layout:fixed;width:100%;min-width:0;font-size:13px}
+.party-statement :is(td,th) {text-align:left;padding:10px 8px;border-bottom:1px solid #dfe7ee;white-space:normal}
+.party-statement th {background:#f4f7fa;font-size:12px}
+.party-statement :is(td,th):nth-child(n+4) {text-align:right}
+.party-statement b {color:#162d46}
+.party-statement .st-void {color:#b42318;padding:4px;min-height:24px;margin-left:4px}
+@media screen and (max-width:850px) {
+  .st-summary {grid-template-columns:1fr 1fr}
+  .st-summary div {padding:8px 12px}
+  .st-summary div:last-child {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .party-statement :is(table,tbody) {display:block}
+  .party-statement thead {display:none}
+  .party-statement tr {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid #dce5ed;padding:7px 0}
+  .party-statement tr td:nth-child(n) {padding:4px 0;border:0;text-align:left}
+  .party-statement tr td:nth-child(3n) {text-align:right}
+  .party-statement td[data-label]::before {content:attr(data-label);display:block;font-size:11px;color:#586980}
+}
+@media screen and (max-width:510px) {
+  .st-actions,.st-presets {display:grid;grid-template-columns:1fr 1fr;width:100%;gap:4px}
+  .st-period form {width:100%;gap:3px}
+  .st-period input {flex:1;padding:2px;font-size:11px}
+  .st-period form button {padding-inline:5px}
+}
+@media print {
+  :is(body,div,main,section):has(.statement-overlay) > :not(:has(.statement-overlay),.statement-overlay),
+  .st-actions,.st-period {display:none!important}
+  .statement-overlay,.party-statement {position:static;display:block;max-height:none;overflow:visible;width:100%;padding:0;box-shadow:none;background:white}
+  .party-statement tr {break-inside:avoid}
+  .st-summary div:last-child,.st-summary div:last-child dd {color:black;background:white}
+}
+@media screen and (max-width:370px) {
+  .st-period form {flex-wrap:wrap;gap:6px}
+  .st-period form button {width:100%}
+}

@@ -1,3 +1,4 @@
+import './Statement.css';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../api/client';
@@ -122,7 +123,7 @@ export default function Parties() {
   const [statementError, setStatementError] = useState<string | null>(null);
   const [statementStartDate, setStatementStartDate] = useState('');
   const [statementEndDate, setStatementEndDate] = useState('');
-  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const statementRequest = React.useRef(0);
 
   // Payment / Receipt Voucher State
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -219,7 +220,8 @@ export default function Parties() {
     setShowStatementModal(true);
     setLoadingStatement(true);
     setStatementError(null);
-    setExpandedRows({});
+    const request = ++statementRequest.current;
+    setStatementData(null);
 
     const s = start !== undefined ? start : '';
     const e = end !== undefined ? end : '';
@@ -236,12 +238,13 @@ export default function Parties() {
       const res = await api.get<any>(url, {
         companyId: activeCompany?.id
       });
-      setStatementData(res);
+      if (request === statementRequest.current) setStatementData(res);
     } catch (err: any) {
+      if (request !== statementRequest.current) return;
       console.error('Failed to load party statement:', err);
       setStatementError(err.message || 'Failed to load statement. Backend server may be starting up, please click Retry.');
     } finally {
-      setLoadingStatement(false);
+      if (request === statementRequest.current) setLoadingStatement(false);
     }
   };
 
@@ -274,11 +277,11 @@ export default function Parties() {
       ['Type:', statementParty.type.toUpperCase()],
       ['GSTIN:', statementParty.gstin || 'N/A'],
       ['Drug License:', statementParty.drugLicenseNo || 'N/A'],
-      ['Date Range:', statementStartDate && statementEndDate ? `${statementStartDate} to ${statementEndDate}` : 'All Time'],
+      ['Date Range:', statementStartDate || statementEndDate ? `${statementStartDate || 'Beginning'} to ${statementEndDate || 'Today'}` : 'All Time'],
       ['Opening Balance:', `₹${statementData.summary.openingBalance.toFixed(2)} (${statementData.summary.openingBalanceType})`],
-      ['Total Purchases (Debit):', `₹${statementData.summary.totalPurchases.toFixed(2)}`],
+      [statementParty.type === 'supplier' ? 'Total Purchases (Debit):' : 'Total Sales (Debit):', `₹${statementData.summary.totalPurchases.toFixed(2)}`],
       ['Total Returns/CN (Credit):', `₹${statementData.summary.totalReturns.toFixed(2)}`],
-      ['Total Paid (Credit):', `₹${statementData.summary.totalPayments.toFixed(2)}`],
+      [statementParty.type === 'supplier' ? 'Payments (Credit):' : 'Receipts (Credit):', `₹${statementData.summary.totalPayments.toFixed(2)}`],
       ['Net Outstanding Balance:', `₹${statementData.summary.netOutstanding.toFixed(2)}`],
       []
     ];
@@ -2137,430 +2140,103 @@ export default function Parties() {
       {/* ========================================================
           PARTY LEDGER STATEMENT MODAL (Purchases, Returns & Payments)
           ======================================================== */}
-      {showStatementModal && statementParty && (
-        <div role="dialog" aria-modal="true" style={{
-          position: 'fixed',
-          top: 0,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'rgba(0, 0, 0, 0.75)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          zIndex: 150,
-          padding: '1rem'
-        }}>
-          <div style={{
-            background: 'var(--card-bg, #ffffff)',
-            color: 'var(--text-primary, #0f172a)',
-            width: '100%',
-            maxWidth: '1050px',
-            maxHeight: '92vh',
-            borderRadius: '14px',
-            overflowY: 'auto',
-            padding: '1.8rem',
-            position: 'relative',
-            boxShadow: '0 25px 50px rgba(0,0,0,0.3)',
-            border: '1px solid var(--border-color, #e2e8f0)',
-            display: 'flex',
-            flexDirection: 'column'
-          }}>
-            {/* Top Toolbar */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.2rem', borderBottom: '1px solid var(--border-color, #e2e8f0)', paddingBottom: '1rem' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                  <span style={{ background: '#0284c7', color: '#fff', padding: '3px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 800, textTransform: 'uppercase' }}>
-                    {statementParty.type.toUpperCase()} LEDGER
-                  </span>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>•</span>
-                  <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>Station: {statementParty.station || 'LOCAL'}</span>
-                </div>
-                <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
-                  {statementParty.name}
-                </h2>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #64748b)', marginTop: '4px', display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
-                  {statementParty.gstin && <span>GSTIN: <strong style={{ color: '#0f172a' }}>{statementParty.gstin}</strong></span>}
-                  {statementParty.drugLicenseNo && <span>DL No: <strong style={{ color: '#0f172a' }}>{statementParty.drugLicenseNo}</strong></span>}
-                  {statementParty.phone && <span>Phone: <strong style={{ color: '#0f172a' }}>{statementParty.phone}</strong></span>}
-                  {statementParty.address && <span>Address: {statementParty.address}</span>}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button
-                  onClick={() => handleOpenRecordPayment(statementParty)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '0.8rem',
-                    fontWeight: 700,
-                    backgroundColor: '#0f766e',
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    cursor: 'pointer',
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.1)'
-                  }}
-                  title="Record Payment or Receipt Voucher for this ledger"
-                >
-                  <CreditCard size={14} /> + Record Payment / Receipt
-                </button>
-                <button
-                  onClick={() => handleOpenStatement(statementParty)}
-                  className="btn btn-secondary"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '0.8rem', fontWeight: 700 }}
-                  title="Refresh latest statement data"
-                >
-                  <RotateCcw size={14} /> Refresh
-                </button>
-                <button
-                  onClick={handleExportStatementExcel}
-                  className="btn btn-secondary"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 700 }}
-                  title="Export full ledger statement to Excel"
-                >
-                  <Download size={14} /> Export Excel
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  className="btn btn-secondary"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 700 }}
-                >
-                  <FileText size={14} /> Print
-                </button>
-                <button
-                  onClick={() => setShowStatementModal(false)}
-                  style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: '6px', marginLeft: '6px' }}
-                >
-                  <X size={22} />
-                </button>
-              </div>
-            </div>
-
-            {/* Error Notification with Retry */}
-            {statementError && (
-              <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', color: '#991b1b', padding: '10px 14px', borderRadius: '8px', marginBottom: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem' }}>
-                <span>⚠️ {statementError}</span>
-                <button
-                  onClick={() => handleOpenStatement(statementParty)}
-                  style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: '6px', padding: '4px 10px', fontSize: '0.78rem', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  🔄 Retry Now
-                </button>
-              </div>
-            )}
-
-            {/* Date Range Filter Bar */}
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.8rem 1rem', marginBottom: '1.2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#475569', marginRight: '4px' }}>PERIOD:</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatementStartDate('');
-                    setStatementEndDate('');
-                    handleOpenStatement(statementParty, '', '');
-                  }}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    background: !statementStartDate && !statementEndDate ? '#0284c7' : '#ffffff',
-                    color: !statementStartDate && !statementEndDate ? '#ffffff' : '#0f172a',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  All Time
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const today = getLocalDateString();
-                    setStatementStartDate(today);
-                    setStatementEndDate(today);
-                    handleOpenStatement(statementParty, today, today);
-                  }}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    background: statementStartDate === getLocalDateString() && statementEndDate === getLocalDateString() ? '#0284c7' : '#ffffff',
-                    color: statementStartDate === getLocalDateString() && statementEndDate === getLocalDateString() ? '#ffffff' : '#0f172a',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const now = new Date();
-                    const firstDay = getLocalDateString(new Date(now.getFullYear(), now.getMonth(), 1));
-                    const today = getLocalDateString(now);
-                    setStatementStartDate(firstDay);
-                    setStatementEndDate(today);
-                    handleOpenStatement(statementParty, firstDay, today);
-                  }}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                    color: '#0f172a',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  This Month
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const now = new Date();
-                    const firstDayLastMonth = getLocalDateString(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-                    const lastDayLastMonth = getLocalDateString(new Date(now.getFullYear(), now.getMonth(), 0));
-                    setStatementStartDate(firstDayLastMonth);
-                    setStatementEndDate(lastDayLastMonth);
-                    handleOpenStatement(statementParty, firstDayLastMonth, lastDayLastMonth);
-                  }}
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    background: '#ffffff',
-                    color: '#0f172a',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  Last Month
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <input
-                  type="date"
-                  value={statementStartDate}
-                  onChange={e => setStatementStartDate(e.target.value)}
-                  style={{ padding: '4px 8px', fontSize: '12px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
-                />
-                <span style={{ color: '#64748b', fontSize: '12px' }}>to</span>
-                <input
-                  type="date"
-                  value={statementEndDate}
-                  onChange={e => setStatementEndDate(e.target.value)}
-                  style={{ padding: '4px 8px', fontSize: '12px', border: '1px solid #cbd5e1', borderRadius: '6px' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => handleOpenStatement(statementParty, statementStartDate, statementEndDate)}
-                  className="btn btn-primary"
-                  style={{ padding: '5px 14px', fontSize: '12px', fontWeight: 700 }}
-                >
-                  Filter
-                </button>
-              </div>
-            </div>
-
-            {/* Financial Summary Metric Cards (5 Comprehensive Summary Cards) */}
-            {(() => {
-              const openBal = statementData?.summary?.openingBalance ?? Number(statementParty.openingBalance || statementParty.outstandingBalance || 0);
-              const openType = statementData?.summary?.openingBalanceType ?? (statementParty.openingBalanceType || (statementParty.type === 'supplier' ? 'CR' : 'DR'));
-              const totalInw = statementData?.summary?.totalPurchases ?? 0;
-              const purchaseCount = statementData?.summary?.purchaseCount ?? (totalInw > 0 ? 1 : 0);
-              const totalRet = statementData?.summary?.totalReturns ?? 0;
-              const returnCount = statementData?.summary?.returnCount ?? (totalRet > 0 ? 1 : 0);
-              const totalPaid = statementData?.summary?.totalPayments ?? 0;
-              const paymentCount = statementData?.summary?.paymentCount ?? (totalPaid > 0 ? 1 : 0);
-              const netBal = statementData?.summary?.netOutstanding ?? Number(statementParty.outstandingBalance || openBal);
-
-              return (
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px', marginBottom: '1.4rem' }}>
-                  {/* Card 1: Opening Balance */}
-                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 12px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Opening Balance</div>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
-                      ₹{openBal.toFixed(2)} <span style={{ fontSize: '11px', color: '#64748b' }}>({openType})</span>
-                    </div>
-                  </div>
-
-                  {/* Card 2: Total Inward Purchases */}
-                  <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '10px 12px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase', display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Inward Purchases</span>
-                      {purchaseCount > 0 && <span style={{ fontSize: '10px', background: '#dbeafe', padding: '1px 5px', borderRadius: '4px' }}>{purchaseCount} bills</span>}
-                    </div>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#1d4ed8', marginTop: '2px' }}>
-                      +₹{totalInw.toFixed(2)}
-                    </div>
-                  </div>
-
-                  {/* Card 3: Supplier Returns / CN */}
-                  <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '10px 12px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803d', textTransform: 'uppercase', display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Returns (CN)</span>
-                      {returnCount > 0 && <span style={{ fontSize: '10px', background: '#dcfce7', padding: '1px 5px', borderRadius: '4px' }}>{returnCount} CN</span>}
-                    </div>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#15803d', marginTop: '2px' }}>
-                      -₹{totalRet.toFixed(2)}
-                    </div>
-                  </div>
-
-                  {/* Card 4: Payments Settled */}
-                  <div style={{ background: '#fefce8', border: '1px solid #fef08a', borderRadius: '8px', padding: '10px 12px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#854d0e', textTransform: 'uppercase', display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Payments Paid</span>
-                      {paymentCount > 0 && <span style={{ fontSize: '10px', background: '#fef9c3', padding: '1px 5px', borderRadius: '4px' }}>{paymentCount} paid</span>}
-                    </div>
-                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#854d0e', marginTop: '2px' }}>
-                      -₹{totalPaid.toFixed(2)}
-                    </div>
-                  </div>
-
-                  {/* Card 5: Net Outstanding Balance */}
-                  <div style={{ background: netBal > 0 ? '#fef2f2' : '#f0fdf4', border: '1.5px solid ' + (netBal > 0 ? '#fca5a5' : '#86efac'), borderRadius: '8px', padding: '10px 12px' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 800, color: netBal > 0 ? '#b91c1c' : '#15803d', textTransform: 'uppercase' }}>
-                      {statementParty.type === 'supplier' ? 'Net Payable' : 'Net Receivable'}
-                    </div>
-                    <div style={{ fontSize: '17px', fontWeight: 800, color: netBal > 0 ? '#dc2626' : '#16a34a', marginTop: '2px' }}>
-                      ₹{netBal.toFixed(2)}
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {/* Statement Transactions Table */}
-            {(() => {
-              const openBal = statementData?.summary?.openingBalance ?? Number(statementParty.openingBalance || statementParty.outstandingBalance || 0);
-              const openType = statementData?.summary?.openingBalanceType ?? (statementParty.openingBalanceType || (statementParty.type === 'supplier' ? 'CR' : 'DR'));
-
-              const displayTransactions = (statementData?.transactions && statementData.transactions.length > 0)
-                ? statementData.transactions
-                : (openBal > 0 ? [{
-                    date: statementParty.createdAt || new Date().toISOString(),
-                    type: 'OPENING_BALANCE',
-                    typeLabel: 'Opening Balance',
-                    voucherNo: 'OP-BAL',
-                    referenceId: statementParty.id,
-                    particulars: `Opening Balance as per Books (${openType})`,
-                    debit: openType === 'CR' ? openBal : 0,
-                    credit: openType === 'DR' ? openBal : 0,
-                    runningBalance: openBal,
-                    itemDetails: undefined
-                  }] : []);
-
-              return (
-                <div style={{ flex: 1, overflowY: 'auto' }}>
-                  {loadingStatement ? (
-                    <div style={{ padding: '3rem', textAlign: 'center', color: '#64748b' }}>
-                      Loading ledger transactions...
-                    </div>
-                  ) : displayTransactions.length === 0 ? (
-                    <div style={{ padding: '3rem', textAlign: 'center', background: '#f8fafc', borderRadius: '8px', border: '1px dashed #cbd5e1' }}>
-                      <p style={{ margin: 0, fontWeight: 700, color: '#475569' }}>No purchase bills or return vouchers found in this period.</p>
-                    </div>
-                  ) : (
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem' }}>
-                      <thead>
-                        <tr style={{ background: '#f8fafc', borderBottom: '2px solid #cbd5e1', color: '#475569', textAlign: 'left', fontWeight: 700 }}>
-                          <th style={{ padding: '0.65rem 0.8rem' }}>Date</th>
-                          <th style={{ padding: '0.65rem 0.8rem' }}>Voucher Type</th>
-                          <th style={{ padding: '0.65rem 0.8rem' }}>Voucher / Bill #</th>
-                          <th style={{ padding: '0.65rem 0.8rem', textAlign: 'right' }}>Debit (₹)</th>
-                          <th style={{ padding: '0.65rem 0.8rem', textAlign: 'right' }}>Credit (₹)</th>
-                          <th style={{ padding: '0.65rem 0.8rem', textAlign: 'right' }}>Balance (₹)</th>
-                          <th style={{ padding: '0.65rem 0.8rem', textAlign: 'center', width: '60px' }}>Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {displayTransactions.map((t, idx) => (
-                          <tr key={idx} style={{ borderBottom: '1px solid #e2e8f0', background: t.type === 'PURCHASE_RETURN' ? 'rgba(16, 185, 129, 0.04)' : (t.type === 'OPENING_BALANCE' ? 'rgba(254, 243, 199, 0.2)' : 'transparent') }}>
-                            <td style={{ padding: '0.65rem 0.8rem', whiteSpace: 'nowrap', color: '#64748b' }}>
-                              {new Date(t.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
-                            </td>
-                            <td style={{ padding: '0.65rem 0.8rem' }}>
-                              <span style={{
-                                display: 'inline-block',
-                                padding: '2px 8px',
-                                borderRadius: '4px',
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                background: t.type === 'OPENING_BALANCE' ? '#fef3c7' : t.type === 'PURCHASE_RETURN' ? '#dcfce7' : t.type === 'PURCHASE' ? '#eff6ff' : t.type === 'SALE' ? '#e0f2fe' : '#f1f5f9',
-                                color: t.type === 'OPENING_BALANCE' ? '#b45309' : t.type === 'PURCHASE_RETURN' ? '#166534' : t.type === 'PURCHASE' ? '#1d4ed8' : t.type === 'SALE' ? '#0284c7' : '#475569'
-                              }}>
-                                {t.typeLabel}
-                              </span>
-                            </td>
-                            <td style={{ padding: '0.65rem 0.8rem', fontWeight: 700, fontFamily: 'monospace', color: '#0f172a' }}>
-                              {t.voucherNo}
-                            </td>
-                            <td style={{ padding: '0.65rem 0.8rem', textAlign: 'right', fontWeight: 700, color: t.debit > 0 ? '#1d4ed8' : '#cbd5e1' }}>
-                              {t.debit > 0 ? `₹${t.debit.toFixed(2)}` : '—'}
-                            </td>
-                            <td style={{ padding: '0.65rem 0.8rem', textAlign: 'right', fontWeight: 700, color: t.credit > 0 ? '#16a34a' : '#cbd5e1' }}>
-                              {t.credit > 0 ? `-₹${t.credit.toFixed(2)}` : '—'}
-                            </td>
-                            <td style={{ padding: '0.65rem 0.8rem', textAlign: 'right', fontWeight: 800, color: '#0f172a' }}>
-                              ₹{t.runningBalance.toFixed(2)}
-                            </td>
-                            <td style={{ padding: '0.65rem 0.8rem', textAlign: 'center' }}>
-                              {t.type === 'PAYMENT' && t.referenceId ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleVoidStatementPayment(t.referenceId)}
-                                  title="Void / Delete Payment Voucher"
-                                  style={{
-                                    background: '#fee2e2',
-                                    border: '1px solid #fca5a5',
-                                    color: '#dc2626',
-                                    borderRadius: '4px',
-                                    padding: '4px 7px',
-                                    cursor: 'pointer',
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    transition: 'all 0.15s ease'
-                                  }}
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              ) : (
-                                <span style={{ color: '#cbd5e1' }}>—</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </div>
-              );
-            })()}
-
-            {/* Modal Footer */}
-            <div style={{ marginTop: '1.2rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color, #e2e8f0)', display: 'flex', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={() => setShowStatementModal(false)}
-                className="btn btn-secondary"
-                style={{ padding: '0.6rem 1.4rem', fontWeight: 700 }}
-              >
-                Close Statement
-              </button>
-            </div>
+      {showStatementModal && statementParty && (() => {
+        const party = statementParty;
+        const supplier = party.type === 'supplier';
+        const summary = statementData?.summary;
+        const rows = statementData?.transactions ?? [];
+        const today = new Date();
+        const monthStart = (offset: number, day = 1) =>
+          getLocalDateString(new Date(today.getFullYear(), today.getMonth() + offset, day));
+        const presets = [
+          ['All time', '', ''],
+          ['Today', getLocalDateString(today), getLocalDateString(today)],
+          ['This month', monthStart(0), getLocalDateString(today)],
+          ['Last month', monthStart(-1), monthStart(0, 0)]
+        ];
+        const reload = () => handleOpenStatement(party, statementStartDate, statementEndDate);
+        const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+        const amount = (value: number) => money.format(value === 0 ? 0 : value);
+        const metric = (label: string, value: number, count?: number, unit = '') => (
+          <div>
+            <dt>{label}{!!count && <small> · {count}{unit && ' ' + unit + (count === 1 ? '' : 's')}</small>}</dt>
+            <dd>{amount(value)}</dd>
           </div>
-        </div>
-      )}
+        );
+        return (
+          <div className="statement-overlay"
+            onKeyDown={e => { if (e.key === 'Escape') setShowStatementModal(false); }}>
+            <section className="party-statement" role="dialog" aria-modal="true" aria-labelledby="statement-title">
+              <button autoFocus className="st-close" aria-label="Close statement" onClick={() => setShowStatementModal(false)}><X size={18}/></button>
+              <div className="st-kind">{supplier ? 'Supplier' : 'Customer'} statement</div>
+              <h2 id="statement-title">{party.name}</h2>
+              <div className="st-meta">
+                {party.gstin && <span>GSTIN <b>{party.gstin}</b></span>}
+                {party.drugLicenseNo && <span>DL No. {party.drugLicenseNo}</span>}
+                {party.phone && <span>Phone {party.phone}</span>}
+                {party.station && <span>Station {party.station}</span>}
+              </div>
+              {party.address && <div>{party.address}</div>}
+              <div className="st-actions">
+                <button className="st-primary" onClick={() => handleOpenRecordPayment(party)}><CreditCard size={15}/>Record {supplier ? 'payment' : 'receipt'}</button>
+                <button onClick={reload}><RotateCcw size={15}/>Refresh</button>
+                <button disabled={!summary} onClick={handleExportStatementExcel}><Download size={15}/>Export Excel</button>
+                <button disabled={!summary} onClick={() => window.print()}><FileText size={15}/>Print</button>
+              </div>
+              <div className="st-period">
+                <div className="st-presets">
+                  {presets.map(([label, start, end]) => (
+                    <button key={label} aria-pressed={statementStartDate === start && statementEndDate === end}
+                      onClick={() => handleOpenStatement(party, start, end)}>{label}</button>
+                  ))}
+                </div>
+                <form key={statementStartDate + '/' + statementEndDate + '/' + loadingStatement}
+                  onSubmit={e => {
+                    e.preventDefault();
+                    const data = new FormData(e.currentTarget);
+                    handleOpenStatement(party, String(data.get('from')), String(data.get('to')));
+                  }}>
+                  <input aria-label="From date" name="from" type="date" defaultValue={statementStartDate}
+                    onChange={e => { e.target.form!.querySelector<HTMLInputElement>('[name=to]')!.min = e.target.value; }}/>
+                  to
+                  <input aria-label="To date" name="to" type="date" defaultValue={statementEndDate} min={statementStartDate}/>
+                  <button className="st-primary">Apply</button>
+                </form>
+              </div>
+              {loadingStatement ? <p role="status">Loading statement…</p> : statementError ? (
+                <p role="alert">{statementError} <button onClick={reload}>Retry</button></p>
+              ) : summary && <>
+                <dl className="st-summary">
+                  {metric('Opening balance' + (summary.openingBalance ? ' (' + summary.openingBalanceType + ')' : ''), summary.openingBalance)}
+                  {metric(supplier ? 'Purchases' : 'Sales', summary.totalPurchases, summary.purchaseCount, 'bill')}
+                  {metric('Returns', summary.totalReturns, summary.returnCount)}
+                  {metric(supplier ? 'Payments' : 'Receipts', summary.totalPayments, summary.paymentCount)}
+                  {metric(supplier ? 'Net payable' : 'Net receivable', summary.netOutstanding)}
+                </dl>
+                <h3>Transactions <small>{statementStartDate || statementEndDate ? (statementStartDate || 'Beginning') + ' – ' + (statementEndDate || 'Today') : 'All time'}</small></h3>
+                {!rows.length ? <p>No transactions for this period.</p> :
+                  <table>
+                    <thead><tr><th>Date</th><th>Transaction</th><th>Reference</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+                    <tbody>{rows.map((t, i) => (
+                      <tr key={i}>
+                        <td>{new Date(t.date).toLocaleDateString('en-IN', {day:'2-digit', month:'short', year:'numeric'})}</td>
+                        <td>{t.typeLabel}</td>
+                        <td><b>{t.voucherNo}</b>
+                          {t.type === 'PAYMENT' && t.referenceId &&
+                            <button className="st-void" aria-label={'Void payment ' + t.voucherNo} title="Void payment"
+                              onClick={() => handleVoidStatementPayment(t.referenceId)}><Trash2 size={14}/></button>}
+                        </td>
+                        <td data-label="Debit">{t.debit ? amount(t.debit) : '—'}</td>
+                        <td data-label="Credit">{t.credit ? amount(t.credit) : '—'}</td>
+                        <td data-label="Balance"><b>{amount(t.runningBalance)}</b></td>
+                      </tr>
+                    ))}</tbody>
+                  </table>}
+              </>}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* ========================================================
           RECORD PAYMENT / RECEIPT VOUCHER MODAL
