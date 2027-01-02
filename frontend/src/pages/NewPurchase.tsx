@@ -129,6 +129,13 @@ export default function NewPurchase({
 
   // Stable idempotency key for the current purchase bill (rotated after each successful save)
   const purIdempotencyKeyRef = useRef<string>(`pur-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`);
+  const entryNoRef = useRef<HTMLInputElement>(null);
+  const entryDateRef = useRef<HTMLInputElement>(null);
+  const paidRef = useRef<HTMLInputElement>(null);
+  const unchangedMedicine = useRef<number | null>(null);
+  const movedBack = useRef(false);
+  const packRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const hsnRefs = useRef<(HTMLInputElement | null)[]>([]);
   const partyBillNoInputRef = useRef<HTMLInputElement>(null);
   const billDateInputRef = useRef<HTMLInputElement>(null);
 
@@ -551,11 +558,7 @@ export default function NewPurchase({
     setSearchQuery('');
     setMedDropdownIndex(0);
 
-    // Auto-advance focus to Batch input
-    setTimeout(() => {
-      batchInputRefs.current[index]?.focus();
-      batchInputRefs.current[index]?.select();
-    }, 60);
+    packRefs.current[index]?.focus();
   };
 
   const handleCreateNewMedicineInline = (index: number, customName: string) => {
@@ -585,11 +588,7 @@ export default function NewPurchase({
     setSearchQuery('');
     setMedDropdownIndex(0);
 
-    // Auto-advance focus to Batch input
-    setTimeout(() => {
-      batchInputRefs.current[index]?.focus();
-      batchInputRefs.current[index]?.select();
-    }, 60);
+    packRefs.current[index]?.focus();
   };
 
   const handleQuickAddMedicineSubmit = async (e: React.FormEvent) => {
@@ -971,6 +970,40 @@ export default function NewPurchase({
     }
   };
 
+  const navigatePurchase = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!(e.target instanceof HTMLInputElement) || !['Enter', 'Backspace'].includes(e.key) ||
+        showAddMedicineModal || showAddSupplierModal || correctionDialog.current?.open) return;
+    const columns = [medInputRefs, packRefs, hsnRefs, batchInputRefs, expMonthInputRefs,
+      expYearInputRefs, qtyInputRefs, freeInputRefs, rateInputRefs, discInputRefs, gstInputRefs, mrpInputRefs];
+    const fields = [supplierInputRef.current, entryNoRef.current, entryDateRef.current,
+      partyBillNoInputRef.current, billDateInputRef.current,
+      ...rows.flatMap((_, i) => columns.map(column => column.current[i])), paidRef.current];
+    const index = fields.indexOf(e.target);
+    if (index < 0) return;
+    if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) {
+      e.stopPropagation();
+      return;
+    }
+    const back = e.key === 'Backspace';
+    if (!e.repeat) movedBack.current = false;
+    if (e.repeat && (!back || movedBack.current || !e.target.value)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (back && (e.target.value || e.target.validity.badInput || index === 0)) return;
+    // Supplier and medicine dropdowns commit their selection. MRP can append a row.
+    if (!back && (index === 0 || medInputRefs.current.includes(e.target) ||
+        mrpInputRefs.current.includes(e.target))) return;
+    const next = fields[index + (back ? -1 : 1)];
+    if (!next) return;
+    e.preventDefault();
+    if (back) movedBack.current = true;
+    setActiveSearchRowIndex(null);
+    next.focus();
+    if (next.type !== 'date') next.select();
+  };
+
   // Global Keyboard Shortcuts (F2: Save, F4: Quick Add Medicine, Alt+A: Add Row, Alt+D: Remove Row, Escape: Close)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -988,6 +1021,11 @@ export default function NewPurchase({
         if (!submitting && !e.repeat) {
           handleSubmit();
         }
+      } else if (e.altKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setShowSupplierDropdown(false);
+        setActiveSearchRowIndex(null);
+        paidRef.current?.focus();
       } else if (e.key === 'F4') {
         e.preventDefault();
         setShowAddMedicineModal(true);
@@ -1061,7 +1099,7 @@ export default function NewPurchase({
   }, [supplierDropdownIndex, showSupplierDropdown, filteredSuppliers.length]);
 
   return (
-    <div style={{ padding: '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
+    <div onKeyDownCapture={navigatePurchase} style={{ padding: '1.5rem', maxWidth: '1440px', margin: '0 auto' }}>
       <dialog ref={correctionDialog} aria-labelledby="pack-title" onCancel={e => { if (submitting) e.preventDefault(); }}
         style={{ width: 'min(520px, 85vw)', border: '1px solid var(--border-color)', borderRadius: 12, padding: 24, background: 'var(--card-bg)', color: 'inherit' }}>
         <h2 id="pack-title">Correct Pack Size</h2>
@@ -1117,7 +1155,7 @@ export default function NewPurchase({
             {editingPurchaseId ? `EDIT PURCHASE BILL #${partyBillNo}` : 'PURCHASE CHALLAN / INWARD BILL ENTRY'}
           </h1>
           <p style={{ color: 'var(--text-secondary)', margin: '0.2rem 0 0 0', fontSize: '0.85rem' }}>
-            High-speed distributor bill entry with <strong style={{ color: '#0284c7' }}>Auto-Medicine Cataloging</strong> & automated stock ledger posting
+            <strong>Enter</strong> Next / Select • <strong>Backspace</strong> Previous when empty • <strong>↑/↓</strong> Party / Medicines • <strong>Alt+P</strong> Paid amount • <strong>F2</strong> Save
           </p>
         </div>
 
@@ -1232,6 +1270,7 @@ export default function NewPurchase({
             
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
               <input
+                autoFocus={!editingPurchaseId}
                 ref={supplierInputRef}
                 type="text"
                 value={supplierSearchText}
@@ -1243,7 +1282,7 @@ export default function NewPurchase({
                 }}
                 onFocus={() => {
                   setShowSupplierDropdown(true);
-                  setSupplierDropdownIndex(0);
+                  setSupplierDropdownIndex(Math.max(0, filteredSuppliers.findIndex(s => s.id === selectedSupplierId)));
                 }}
                 onKeyDown={e => {
                   if (e.key === 'ArrowDown') {
@@ -1272,16 +1311,13 @@ export default function NewPurchase({
                     }
                   } else if (e.key === 'Enter') {
                     e.preventDefault();
-                    if (filteredSuppliers.length > 0) {
-                      const target = (supplierDropdownIndex >= 0 && supplierDropdownIndex < filteredSuppliers.length)
-                        ? filteredSuppliers[supplierDropdownIndex]
-                        : filteredSuppliers[0];
-                      setSelectedSupplierId(target.id);
-                      setSupplierSearchText(target.mailTo || target.name);
-                      setShowSupplierDropdown(false);
-                    }
-                    partyBillNoInputRef.current?.focus();
-                    partyBillNoInputRef.current?.select();
+                    if (!filteredSuppliers.length) return;
+                    const target = filteredSuppliers[supplierDropdownIndex] ?? filteredSuppliers[0];
+                    setSelectedSupplierId(target.id);
+                    setSupplierSearchText(target.mailTo || target.name);
+                    setShowSupplierDropdown(false);
+                    entryNoRef.current?.focus();
+                    entryNoRef.current?.select();
                   } else if (e.key === 'Escape') {
                     setShowSupplierDropdown(false);
                   }
@@ -1369,8 +1405,8 @@ export default function NewPurchase({
                           setSelectedSupplierId(s.id);
                           setSupplierSearchText(s.mailTo || s.name);
                           setShowSupplierDropdown(false);
-                          partyBillNoInputRef.current?.focus();
-                          partyBillNoInputRef.current?.select();
+                          entryNoRef.current?.focus();
+                          entryNoRef.current?.select();
                         }}
                         onMouseMove={() => {
                           if (!isPurchaseKeyboardNavRef.current && supplierDropdownIndex !== sIdx) {
@@ -1419,6 +1455,7 @@ export default function NewPurchase({
             </label>
             <input
               type="text"
+              ref={entryNoRef}
               value={entryNo}
               onChange={e => setEntryNo(e.target.value)}
               style={{ width: '100%', padding: '0.6rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', fontWeight: '600' }}
@@ -1431,6 +1468,7 @@ export default function NewPurchase({
             </label>
             <input
               type="date"
+              ref={entryDateRef}
               value={entryDate}
               onChange={e => setEntryDate(e.target.value)}
               style={{ width: '100%', padding: '0.6rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)' }}
@@ -1447,12 +1485,6 @@ export default function NewPurchase({
               placeholder="e.g. INV-9901"
               value={partyBillNo}
               onChange={e => setPartyBillNo(e.target.value.toUpperCase())}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  billDateInputRef.current?.focus();
-                }
-              }}
               style={{ width: '100%', padding: '0.6rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)', fontWeight: '700' }}
             />
           </div>
@@ -1466,12 +1498,6 @@ export default function NewPurchase({
               type="date"
               value={billDate}
               onChange={e => setBillDate(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  medInputRefs.current[0]?.focus();
-                }
-              }}
               style={{ width: '100%', padding: '0.6rem', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', color: 'var(--text-primary)' }}
             />
           </div>
@@ -1579,6 +1605,7 @@ export default function NewPurchase({
                           placeholder="Type medicine name or select..."
                           value={activeSearchRowIndex === idx ? searchQuery : row.medicineName}
                           onFocus={() => {
+                            unchangedMedicine.current = row.medicineName.trim() ? idx : null;
                             setActiveRowIndex(idx);
                             const val = row.medicineName || '';
                             setSearchQuery(val);
@@ -1599,6 +1626,7 @@ export default function NewPurchase({
                             }
                           }}
                           onChange={e => {
+                            unchangedMedicine.current = null;
                             const val = e.target.value;
                             setSearchQuery(val);
                             setMedDropdownIndex(0);
@@ -1640,6 +1668,7 @@ export default function NewPurchase({
                             }
                           }}
                           onKeyDown={e => {
+                            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') unchangedMedicine.current = null;
                             if (e.key === 'ArrowDown') {
                               e.preventDefault();
                               if (activeSearchRowIndex !== idx) {
@@ -1670,16 +1699,17 @@ export default function NewPurchase({
                               }
                             } else if (e.key === 'Enter') {
                               e.preventDefault();
-                              if (activeSearchRowIndex === idx && filteredMedicines.length > 0 && medDropdownIndex >= 0 && medDropdownIndex < filteredMedicines.length) {
+                              // Revisiting an existing line must not replace its prices with catalog defaults.
+                              if (unchangedMedicine.current === idx) {
+                                setActiveSearchRowIndex(null);
+                                packRefs.current[idx]?.focus();
+                              } else if (activeSearchRowIndex === idx && filteredMedicines.length > 0 && medDropdownIndex >= 0 && medDropdownIndex < filteredMedicines.length) {
                                 handleSelectExistingMedicine(idx, filteredMedicines[medDropdownIndex]);
                               } else if (searchQuery.trim().length > 0) {
                                 handleCreateNewMedicineInline(idx, searchQuery);
                               } else if (row.medicineName.trim().length > 0) {
                                 setActiveSearchRowIndex(null);
-                                setTimeout(() => {
-                                  batchInputRefs.current[idx]?.focus();
-                                  batchInputRefs.current[idx]?.select();
-                                }, 50);
+                                packRefs.current[idx]?.focus();
                               }
                             } else if (e.key === 'Escape') {
                               setActiveSearchRowIndex(null);
@@ -1842,19 +1872,13 @@ export default function NewPurchase({
                       <input
                         type="text"
                         placeholder="1*10"
+                        ref={el => { packRefs.current[idx] = el; }}
                         value={row.pack || ''}
                         onFocus={e => {
                           setActiveRowIndex(idx);
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'pack', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            batchInputRefs.current[idx]?.focus();
-                            batchInputRefs.current[idx]?.select();
-                          }
-                        }}
                         title="Pack format e.g. 1*10 (10 Tabs per strip), 1*15, 1*4, 1*5, 1*1"
                         style={{
                           width: '100%',
@@ -1883,19 +1907,13 @@ export default function NewPurchase({
                       <input
                         type="text"
                         placeholder="3004"
+                        ref={el => { hsnRefs.current[idx] = el; }}
                         value={row.hsnCode}
                         onFocus={e => {
                           setActiveRowIndex(idx);
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'hsnCode', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            batchInputRefs.current[idx]?.focus();
-                            batchInputRefs.current[idx]?.select();
-                          }
-                        }}
                         style={{
                           width: '100%',
                           boxSizing: 'border-box',
@@ -1923,13 +1941,6 @@ export default function NewPurchase({
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'batchNumber', e.target.value.toUpperCase())}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            expMonthInputRefs.current[idx]?.focus();
-                            expMonthInputRefs.current[idx]?.select();
-                          }
-                        }}
                         style={{
                           width: '100%',
                           boxSizing: 'border-box',
@@ -1968,16 +1979,6 @@ export default function NewPurchase({
                               expYearInputRefs.current[idx]?.select();
                             }
                           }}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              expYearInputRefs.current[idx]?.focus();
-                              expYearInputRefs.current[idx]?.select();
-                            } else if (e.key === 'Backspace' && !row.expiryMonth) {
-                              batchInputRefs.current[idx]?.focus();
-                              batchInputRefs.current[idx]?.select();
-                            }
-                          }}
                           style={{
                             width: '38px',
                             boxSizing: 'border-box',
@@ -2011,16 +2012,6 @@ export default function NewPurchase({
                               qtyInputRefs.current[idx]?.select();
                             }
                           }}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              qtyInputRefs.current[idx]?.focus();
-                              qtyInputRefs.current[idx]?.select();
-                            } else if (e.key === 'Backspace' && !row.expiryYear) {
-                              expMonthInputRefs.current[idx]?.focus();
-                              expMonthInputRefs.current[idx]?.select();
-                            }
-                          }}
                           style={{
                             width: '42px',
                             boxSizing: 'border-box',
@@ -2050,13 +2041,6 @@ export default function NewPurchase({
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'quantity', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            freeInputRefs.current[idx]?.focus();
-                            freeInputRefs.current[idx]?.select();
-                          }
-                        }}
                         title={rowCalc.factor > 1 && row.quantity ? `${rowCalc.parsedQty.strips} Strips ${rowCalc.parsedQty.loose > 0 ? `+ ${rowCalc.parsedQty.loose} Loose Tabs` : ''} (${rowCalc.parsedQty.totalBaseUnits} total tablets inwarded)` : 'Format: 20 for 20 strips, 20.4 for 20 strips + 4 loose tablets'}
                         style={{
                           width: '100%',
@@ -2087,13 +2071,6 @@ export default function NewPurchase({
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'freeQuantity', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            rateInputRefs.current[idx]?.focus();
-                            rateInputRefs.current[idx]?.select();
-                          }
-                        }}
                         title={rowCalc.factor > 1 && row.freeQuantity ? `${parseRowQuantity(row.freeQuantity, rowCalc.factor).strips} Free Strips ${parseRowQuantity(row.freeQuantity, rowCalc.factor).loose > 0 ? `+ ${parseRowQuantity(row.freeQuantity, rowCalc.factor).loose} Free Tabs` : ''}` : undefined}
                         style={{
                           width: '100%',
@@ -2123,13 +2100,6 @@ export default function NewPurchase({
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'purchaseRate', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            discInputRefs.current[idx]?.focus();
-                            discInputRefs.current[idx]?.select();
-                          }
-                        }}
                         style={{
                           width: '100%',
                           boxSizing: 'border-box',
@@ -2162,13 +2132,6 @@ export default function NewPurchase({
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'discountPercent', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            gstInputRefs.current[idx]?.focus();
-                            gstInputRefs.current[idx]?.select();
-                          }
-                        }}
                         style={{
                           width: '100%',
                           boxSizing: 'border-box',
@@ -2202,13 +2165,6 @@ export default function NewPurchase({
                           e.target.select();
                         }}
                         onChange={e => handleRowChange(idx, 'gstRate', e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            mrpInputRefs.current[idx]?.focus();
-                            mrpInputRefs.current[idx]?.select();
-                          }
-                        }}
                         style={{
                           width: '100%',
                           boxSizing: 'border-box',
@@ -2543,6 +2499,7 @@ export default function NewPurchase({
                 type="number"
                 step="0.01"
                 placeholder="0.00"
+                ref={paidRef}
                 value={paidAmount === '0' ? '' : paidAmount}
                 onFocus={e => e.target.select()}
                 onClick={e => (e.target as HTMLInputElement).select()}
